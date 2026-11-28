@@ -54,6 +54,15 @@ export function useSubjects() {
     return hit ? hit.label : fallbackLabel(code)
   }
 
+  /**
+   * 严格取标签：词表命中才返回 label，否则 `null`。
+   * 用于「宁可不出徽标，也不把原始 code 露给用户」的位置（如待定区卡片徽标）。
+   */
+  function labelOrNull(code: string): string | null {
+    const hit = entries.value.find((entry) => entry.code === code)
+    return hit ? hit.label : null
+  }
+
   return {
     entries,
     options,
@@ -62,6 +71,7 @@ export function useSubjects() {
     failed,
     defaultSubject,
     labelOf,
+    labelOrNull,
     load,
     refresh: () => load(true),
   }

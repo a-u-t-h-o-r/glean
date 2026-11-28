@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.30**（2026-11-28）
+> 版本：**v1.31**（2026-11-28）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -261,7 +261,7 @@
 | `knowledge_point_names` `—` | jsonb | | P4 返回的**原始知识点名**（未归一、未去重），仅用于匹配规则变更后重算 `knowledge_point_ids`；**不下发到任何响应**；历史行为 `NULL`（无法反推，v1.12 新增） |
 | `status` `status` | varchar(16) | ✓ | `draft` \| `pending` \| `confirmed` |
 | `confidence` `confidence` | numeric(3,2) | | 0.00–1.00，闸门给出 |
-| `gate_report` `gateReport` | jsonb | | 闸门明细：`{rule, result, reason}` 数组；**`rule` 有八个取值（v1.23 起）**：`confidence` \| `solutionDepth` \| `methodPresent` \| `errorCauseEvidence` \| `solvability` \| `answerUniqueness` \| `answerOptionConsistency` \| `noSolutionClaim`（后四者**可选**，条件不成立时整条不出现）；`result` ∈ `pass` \| `fail`。**语义**：`solvability=fail` 只表示「解答声称条件不足，而复核认为题面条件充分」；`solvability=pass` 表示「复核确认题面确实不足」——这是**题面问题**，不是解答错误。`answerUniqueness=fail` 表示「题面含选项，但答案字母数与单选/多选判定不符」（如单选题给出两个选项）——这是**答案问题**。**规则名沿革（v1.20）**：该规则在 v1.19 叫 `optionCheck`，与 `message.quality.optionCheck`（三重自检的「选项回代」）撞名不同义，故改名；存量 `gate_report` 里仍是 `optionCheck` 的行由一次性迁移改写为 `answerUniqueness`，两端**只认新名**。三者均**不**代表答案正确。**触发范围纪律（v1.19）**：`solvability` 的触发判定只看解答的**结论段**（`## 最终答案` 起；无该段则取全文末尾 200 字），**不得**对整篇正文做关键词包含匹配。**`answerOptionConsistency=fail`（v1.22）** 表示「选择题给出的字母与 `finalAnswer` 里抄写的选项原文不属于同一行」——属**答案问题**（落 `draft`，不是题面问题）；该规则**只读 `final_answer`**（`solution_md` 可能不含答案段），且当解答未按「选 X：<原文>」格式书写时**整条不出现**，服务端只打命中/未命中计数日志。**`noSolutionClaim=fail`（v1.23）** 表示「解答结论声称本题无解 / 题面自相矛盾 / 不存在这样的函数」——这类结论**不可自证**，故 `fail` 的语义是「需人工确认」，与 `solvability` 分开记：`solvability` 判「题面条件是否足够」，`noSolutionClaim` 判「答案是否宣称不存在」。该规则命中时**无论定向复核结果如何都落 `draft`**（不得直接进 `pending`）；判定只读结论段（同 `solvability` 的触发范围纪律） |
+| `gate_report` `gateReport` | jsonb | | 闸门明细：`{rule, result, reason}` 数组；**`rule` 有八个取值（v1.23 起）**：`confidence` \| `solutionDepth` \| `methodPresent` \| `errorCauseEvidence` \| `solvability` \| `answerUniqueness` \| `answerOptionConsistency` \| `noSolutionClaim`（后四者**可选**，条件不成立时整条不出现）；`result` ∈ `pass` \| `fail`。**语义**：`solvability=fail` 只表示「解答声称条件不足，而复核认为题面条件充分」；`solvability=pass` 表示「复核确认题面确实不足」——这是**题面问题**，不是解答错误。`answerUniqueness=fail` 表示「题面含选项，但答案字母数与单选/多选判定不符」（如单选题给出两个选项）——这是**答案问题**。**规则名沿革（v1.20）**：该规则在 v1.19 叫 `optionCheck`，与 `message.quality.optionCheck`（三重自检的「选项回代」）撞名不同义，故改名；存量 `gate_report` 里仍是 `optionCheck` 的行由一次性迁移改写为 `answerUniqueness`，两端**只认新名**。三者均**不**代表答案正确。**触发范围纪律（v1.19）**：`solvability` 的触发判定只看解答的**结论段**（`## 最终答案` 起；无该段则取全文末尾 200 字），**不得**对整篇正文做关键词包含匹配。**`answerOptionConsistency=fail`（v1.22）** 表示「选择题给出的字母与 `finalAnswer` 里抄写的选项原文不属于同一行」——属**答案问题**（落 `draft`，不是题面问题）；该规则**只读 `final_answer`**（`solution_md` 可能不含答案段），且当解答未按「选 X：<原文>」格式书写时**整条不出现**，服务端只打命中/未命中计数日志。**`noSolutionClaim=fail`（v1.23）** 表示「解答结论声称本题无解 / 题面自相矛盾 / 不存在这样的函数」——这类结论**不可自证**，故 `fail` 的语义是「需人工确认」，与 `solvability` 分开记：`solvability` 判「题面条件是否足够」，`noSolutionClaim` 判「答案是否宣称不存在」。该规则命中时**无论定向复核结果如何都落 `draft`**（不得直接进 `pending`）；判定只读结论段（同 `solvability` 的触发范围纪律）。**`reason` 是纯文本（v1.31）**：可能夹带选项原文或畸形 LaTeX（实测出现过 `极限值为 \$`），前端**按原文纯文本展示**，不得当公式或 HTML 渲染，也不得据此反推答案 |
 | `embedding` — | vector(1024) | | **不下发**，用于相似题召回 |
 | `version` `version` | int | ✓ | 乐观锁，默认 0 |
 | `deleted_at` `deletedAt` | timestamptz | | 软删除；7 天后物理清除 |
@@ -609,7 +609,7 @@ queued → running → done
   "profile": { "subject": "MATH", "target": "期末", "level": "中等" },
   "profileCompleted": true, "createdAt": "2026-11-01T10:00:00+08:00", "role": "USER" }
 ```
-- 说明：前端启动时的唯一身份来源；**不得**在本地持久化 username 之外的身份信息。`role` 为 `USER`/`ADMIN`（v1.26），前端据此决定是否展示管理台入口；它**不是**鉴权依据，服务端判断仍以 `/api/admin/**` 的 `403 GLEAN-1006` 为准。**v1.27 起后端已返回该字段**（A113 落地：`MeResponse` 第七键，读库、改库即时生效、无需重签 token）。
+- 说明：前端启动时的唯一身份来源；**不得**在本地持久化 username 之外的身份信息。`role` 为 `USER`/`ADMIN`（v1.26），前端据此决定是否展示管理台入口；它**不是**鉴权依据，服务端判断仍以 `/api/admin/**` 的 `403 GLEAN-1006` 为准。**v1.27 起后端已返回该字段**（A113 落地：`MeResponse` 第七键，读库、改库即时生效、无需重签 token）。`createdAt`（注册时间）同在响应里（`MeResponse` 第六键），**两者都已下发，前端可直接展示**（v1.31 追认；走查清单曾记「无注册时间/角色」属误报，真问题只是 `ProfileView` 没展示）。
 
 ---
 
@@ -1237,6 +1237,8 @@ queued → running → done
 >
 > **`rows[].action` 只有四值**：`insert` / `update` / `skip` / `error`；`conflict` 行落库时以 `action='error'` 记录，原因写在 `message`。
 >
+> **两层别混（v1.31）**：`summary.unchanged`（汇总层五键之一）与 `rows[].action='skip'`（行层四值之一）是**两个不同层级的字段**，不得互相替换、也不得互相校验；把「契约写 `skip`、实测 `unchanged`」当缺陷是误报。
+>
 > **CSV 单元格校验（预检即执行，后端 `PublicImportService`）**：`knowledge_point_code` 必须存在、`is_active=true` 且 `level=3`；`subject` 若给出须与知识点一致；`stem_md` 10–2000 字且**禁止出现** `\(` `\)` `\[` `\]`；`solution_md` ≥40 字；`answer` 必填（选择题须写成 `选 X：<选项原文逐字>`，`X` 必须在题面提取到的选项内）；`method_md` ≤300、`pitfalls_md` ≤120、`difficulty` ∈ 1–5；`provenance` 必须是 JSON 且**五键齐全**（`url`/`page`/`year` 可为 `null`，`source` 与 `verifiedBy` 必填）、`verifiedBy ∈ {pending, assumed, verified}`；库内已是 `verified` 而 CSV 降级 → `conflict`；同一知识点下题干 `md5` 重复 → `error`。
 
 ---
@@ -1604,6 +1606,7 @@ mock/
 | v1.28 | 2026-11-28 | **导入错误码自立门户 + `summary` 形状校正**（核实 `docs/backend-todos-024-impl-001.md`、`docs/agent-todos-024-impl-001.md`，并自查代码行/库/测试）：① 新增 **`GLEAN-2010 IMPORT_INVALID`（400）** 与 **`GLEAN-2011 IMPORT_STATE_INVALID`（409）**，`PublicImportService` 六处 `SPLIT_CROP_INVALID` 全部替换（复查该文件 **0 残留**，crop/split 的 2009 用途一处未动）；错误码 40 → **42**；② **§5.10 导入 `summary` 校正为五键 `{new, update, unchanged, conflict, error}`**——v1.27 写成四键 `{new, update, skip, error}` 是**我的错**（照抄交付文档未核代码），并写明 `summary.error` 不含 `conflict`、而库内 `error_count` 含 `conflict`；③ §5.10 补「CSV 单元格校验」清单（`stem_md` 10–2000 且禁 `\(`/`\[`、`solution_md` ≥40、`provenance` 五键、`verifiedBy` 三值、`verified` 降级即 `conflict`、同知识点题干去重）；④ 三处「特有错误」由 `GLEAN-2009` 改为 2010/2011，v1.27 的「语义告示」段落撤销。**本版不含**：`page.source=TEXT`/`question.short_answer`（对话式 v1.29）、`card.origin`/`GET /api/me/stats`（v1.30）、学科自动识别接线（v1.31）、5 MB / 2000 行额度放宽（A116 待裁决） | B、C 同步升 v1.28 |
 | v1.29 | 2026-11-28 | **对话式 / 卡片来源 / 个人统计 / 学科元数据入契约**（为统一派发批次 `docs/agent-todos-026.md` 锁字段）：① `POST /api/pages` 增 **`text` 入参**（≤4000 字，与 `file` **二选一**；无图时 `source=PASTE`），`page.image_path` 改为可空，两类冲突或超长 → `GLEAN-2009`；**并纠正 v1.27 的措辞**：文本建页用已有的 `PASTE`，**不引入 `TEXT` 值、无需迁移**；② `question` 增 **`short_answer`**（varchar(200)，`done` 时由服务端从 `final_answer` 抽首句，抽不出即 `null`）；③ `card` 增 **`origin`**（`MANUAL`/`SEDIMENT`/`SUGGEST`，服务端写入）+ §4.1 新增 `cardOrigin` 枚举；④ 新增 **`PATCH /api/questions/{questionId}/subject`**（用户改自己的学科，幂等，`GLEAN-2009` 非法/`GLEAN-2006` 不存在）；⑤ 新增 **`GET /api/meta/subjects`**（非管理员只读词表，仅 `ACTIVE`）；⑥ 新增 **`GET /api/me/stats`**（「我的」页唯一来源，六组派生统计，空账号返回全零对象）。端点 65 → **68**；§7 标题漏改的「40 个」一并纠正为 **42**。**本版不含**：学科自动识别接线（`SubjectResolver`，v1.30）、学科种子补到 10 项（等管理页验收）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.29 |
 | v1.30 | 2026-11-28 | **统一批次 026 追认（A117–A123）+ 三处过时表述纠正**（核实 `docs/backend-todos-026-impl-001.md`、`docs/agent-todos-026-impl-001.md`，并自查代码、库内数据、22:14 测试（74 例 / 0 失败 / 11 跳过）与活体探针）：① **A117 写入 §5.10 preview**——同 `sha256` 已有 `validated` 批次时先删旧批次与其行再建新批，同文件反复预检只留最新审计（实测 `smoke-good.csv` 6 次预检后仅存 1 条 `validated`，`rolled_back` 9 条历史保留）；② **A123 写入 §5.2**——学科自动判定按 `glean.ai.subject-keywords` 逐题匹配，唯一命中且 `ACTIVE` 才改写，多命中/零命中一律保持请求值；③ §3.11 `card.origin` 的 `SUGGEST` 明确为**内存指纹**（30 分钟、重启即失效），重启后降级 `MANUAL` 属预期；④ 删掉 §5.10 顶部「本组不含导入三端点、A110–A112 未实现」的过时段落（v1.27 已实现，本组 10 个）；⑤ 追认已落实现并用活体验证：`POST /api/pages` 的 `text`（201 / `questionCount=2` / 无图三列 `null` / `source=PASTE`）、`question.shortAnswer`（穷举 8 条均为「答案段首句」，其中 `极限值为 \\$` 是解答原文本身，非抽取截断）、`GET /api/me/stats`（六组键全中，空账号全零）、`GET /api/meta/subjects`（只返 `ACTIVE`、按 `sortOrder`）、`PATCH /api/questions/`{id}`/subject`（`GLEAN-2006`→404、`GLEAN-1006`→403、`GLEAN-2009`→400，均实测）。**本版不含**：学科种子补到 10 项（等管理页验收）、`card.origin` 指纹持久化（A124 待裁决）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.30 |
+| v1.31 | 2026-11-28 | **响应走查清单 `docs/acceptance-checklist-001.md` §B：三处澄清（不新增功能）** —— ① §5.1 `GET /api/auth/me` 补明「`createdAt`（注册时间）与 `role` **都已下发**，前端可直接展示」；② §3.7 `gate_report` 补明「`reason` 是**纯文本**，可能夹带选项原文或畸形 LaTeX（实测 `极限值为 \$`），前端按原文展示、不当公式渲染、不据此反推答案」；③ §5.10 补明「`summary.unchanged`（汇总层五键）与 `rows[].action=skip`（行层四值）是**两层字段**，不得互替互校」。对应 §B 的三条误报：B-02（卡片来源看不到——前端 `CardListView.vue:85` / `CardDetailView.vue:145` 已渲染三态徽标、库内 23 张卡含 `SUGGEST` 2 张）、B-03（「契约写 `skip`」过时）、B-07（`MeResponse` 早就有 `createdAt`/`role`，真问题是 `ProfileView.vue` 没展示）。**本版不含**：`card.origin=SUGGEST` 落表（A124 判不落，要做从 V16 起）、题号从 1 起（B-08 待裁决，建议前端显示层 `orderIndex+1`、契约不动）、单题 CRUD（B-05 未做）、学科管理页面（B-06 有 API 无页面） |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

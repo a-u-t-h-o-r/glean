@@ -175,11 +175,11 @@ const thread = computed(() =>
 const canFollowup = computed(() => Boolean(question.value?.latestSessionId) && !followupSending.value)
 
 const followupPlaceholderText = computed(() =>
-  question.value?.latestSessionId ? COPY.solve.followupPlaceholder : COPY.solve.followupNeedSolve,
+  question.value?.latestSessionId ? COPY.solve.followupPlaceholder : COPY.solve.followupPlaceholderDisabled,
 )
 
 const composerHint = computed(() =>
-  question.value?.latestSessionId ? COPY.solve.followupHint : COPY.solve.followupNeedSolve,
+  question.value?.latestSessionId ? COPY.solve.followupHint : COPY.solve.followupHintEmpty,
 )
 
 /** 追问要挂在当前的解题会话上；没有会话就先让用户解一次（契约：解题/追问会话由 solve 自动创建） */

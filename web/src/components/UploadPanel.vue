@@ -91,7 +91,7 @@ function onDrop(event: DragEvent): void {
 <template>
   <section class="glean-card upload-panel">
     <div class="upload-meta">
-      <div class="upload-meta__row">
+      <div class="upload-meta__row upload-meta__row--subject">
         <span class="upload-meta__label">{{ COPY.workbench.subject }}</span>
         <el-select
           v-model="store.subject"
@@ -142,6 +142,7 @@ function onDrop(event: DragEvent): void {
       <el-button v-if="store.stage === 'ready'" text @click="store.reset()">
         {{ COPY.workbench.reset }}
       </el-button>
+      <slot name="actions" />
     </div>
 
     <div v-if="store.busy || store.stage === 'ready'" class="upload-progress" role="status">
@@ -230,14 +231,27 @@ function onDrop(event: DragEvent): void {
   gap: 8px;
 }
 
+/* 学科行宽度固定，避免被 hint 输入框挤压（label 换行、下拉只剩 47px） */
+.upload-meta__row--subject {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .upload-meta__label {
   font-size: 13px;
   color: var(--glean-text-muted);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.upload-meta__select {
+  flex: 0 0 auto;
+  width: 150px;
 }
 
 .upload-meta__hint {
-  flex: 1;
-  min-width: 220px;
+  flex: 1 1 240px;
+  min-width: 200px;
 }
 
 .dropzone {

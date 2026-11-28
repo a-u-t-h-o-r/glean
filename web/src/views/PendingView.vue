@@ -4,6 +4,7 @@ import MarkdownView from '@/components/MarkdownView.vue'
 import { listPendingSediments, type PendingSediment } from '@/api/sediments'
 import { getMetaEnums, labelOf, type EnumLabels } from '@/api/meta'
 import { ApiError } from '@/api/request'
+import { useSubjects } from '@/composables/useSubjects'
 import { COPY } from '@/utils/copy'
 import type { GateReportEntry, GateRule } from '@/api/types'
 
@@ -14,6 +15,9 @@ const total = ref(0)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
 const expanded = ref<number[]>([])
+
+/** 学科徽标走词表（B88）：命中才显示 label；未命中不猜、不把原始 code 露给用户 */
+const { labelOrNull, load: loadSubjects } = useSubjects()
 
 /**
  * 中文标签集中映射，避免组件里散落中文字面量（agent-todos-003 C-18）。
@@ -69,11 +73,9 @@ function confidenceText(item: PendingSediment): string {
   return item.confidence.toFixed(2)
 }
 
-/** 学科枚举不直接露给用户：认得的翻成中文，认不得的干脆不显示标签（避免出现空标签块） */
+/** 学科标签走词表（api-spec v1.29 §5.9）；词表没命中就不显示标签，避免把 code 当标签露出去 */
 function subjectLabel(item: PendingSediment): string | null {
-  if (item.subject === 'MATH') return COPY.workbench.subjectMath
-  if (item.subject === 'NETWORK') return COPY.workbench.subjectNetwork
-  return null
+  return labelOrNull(item.subject)
 }
 
 async function load(): Promise<void> {
@@ -101,6 +103,7 @@ async function loadLabels(): Promise<void> {
 onMounted(() => {
   void load()
   void loadLabels()
+  void loadSubjects()
 })
 </script>
 

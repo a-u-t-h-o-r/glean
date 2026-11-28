@@ -32,13 +32,13 @@ const cards = computed<StatCard[]>(() => {
       key: 'questions',
       label: COPY.me.questionsLabel,
       value: `${s.questions.total}`,
-      hint: `${COPY.me.questionsHint}${s.questions.solved}${COPY.me.unitSuffix}`,
+      hint: `${COPY.me.questionsHint} ${s.questions.solved}${COPY.me.unitSuffix}`,
     },
     {
       key: 'sediments',
       label: COPY.me.sedimentsLabel,
       value: `${s.sediments.total}`,
-      hint: `${COPY.me.sedimentsHint}${s.sediments.pending}${COPY.me.unitSuffix}`,
+      hint: `${COPY.me.sedimentsHint} ${s.sediments.pending}${COPY.me.unitSuffix}`,
     },
     {
       key: 'cards',
@@ -50,19 +50,19 @@ const cards = computed<StatCard[]>(() => {
       key: 'reviews',
       label: COPY.me.reviewsLabel,
       value: `${s.reviews.dueToday}`,
-      hint: `${COPY.me.reviewsCompleted}${s.reviews.completed7d}${COPY.me.unitSuffix}`,
+      hint: `${COPY.me.reviewsCompleted} ${s.reviews.completed7d}${COPY.me.unitSuffix}`,
     },
     {
       key: 'mastery',
       label: COPY.me.masteryLabel,
       value: `${s.mastery.touched}`,
-      hint: `${COPY.me.masteryHint}${s.mastery.mastered}${COPY.me.unitSuffix}`,
+      hint: `${COPY.me.masteryHint} ${s.mastery.mastered}${COPY.me.unitSuffix}`,
     },
     {
       key: 'active',
       label: COPY.me.activeLabel,
       value: `${s.active.streakDays}`,
-      hint: `${COPY.me.activeStreak} · ${COPY.me.activeDays7d}${s.active.days7d}${COPY.me.dayUnitSuffix}`,
+      hint: `${COPY.me.activeDays7d} ${s.active.days7d}${COPY.me.dayUnitSuffix}`,
     },
   ]
 })
@@ -113,7 +113,14 @@ onMounted(() => {
     <section class="profile-stats" aria-labelledby="profile-stats-title">
       <div class="profile-stats__head">
         <h2 id="profile-stats-title" class="profile-stats__title">{{ COPY.me.statsTitle }}</h2>
-        <el-button link size="small" :loading="loading" @click="loadStats">{{ COPY.me.statsRetry }}</el-button>
+        <el-button
+          v-if="failed"
+          link
+          size="small"
+          :loading="loading"
+          class="profile-stats__retry"
+          @click="loadStats"
+        >{{ COPY.me.statsRetry }}</el-button>
       </div>
       <p class="profile-stats__intro">{{ COPY.me.statsIntro }}</p>
 
@@ -126,7 +133,7 @@ onMounted(() => {
           <p class="stat-card__hint">{{ card.hint }}</p>
         </article>
       </div>
-      <div v-else-if="loading" class="profile-stats__loading" role="status">{{ COPY.me.statsRetry }}</div>
+      <div v-else-if="loading" class="profile-stats__loading" role="status">{{ COPY.me.statsLoading }}</div>
     </section>
   </section>
 </template>

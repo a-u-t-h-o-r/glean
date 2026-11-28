@@ -82,12 +82,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="glean-page workbench">
     <h1 class="glean-h1" tabindex="-1">{{ COPY.titles.workbench }}</h1>
-    <div class="workbench-actions">
-      <el-button class="text-entry" link type="primary" :disabled="!upload.canStart" @click="openText">
-        {{ COPY.workbench.textEntry }}
-      </el-button>
-    </div>
-    <UploadPanel />
+    <UploadPanel>
+      <template #actions>
+        <el-button class="text-entry" text type="primary" :disabled="!upload.canStart" @click="openText">
+          {{ COPY.workbench.textEntry }}
+        </el-button>
+      </template>
+    </UploadPanel>
     <PageResultPanel v-if="upload.page" :page="upload.page" />
     <p v-else class="workbench-empty">{{ COPY.workbench.empty }}</p>
 
@@ -127,12 +128,6 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--glean-text-muted);
   font-size: 13px;
-}
-
-.workbench-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: -8px;
 }
 
 .text-dialog__hint {

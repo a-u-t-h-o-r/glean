@@ -15,6 +15,9 @@ import type { CreatePageResult, PageQuestion } from '@/api/types'
 
 const props = defineProps<{ page: CreatePageResult }>()
 
+/** 纯文本页（source=PASTE 且无图）没有原图可框选：页级/题级 crop 都藏起来，避免点了必然失败 */
+const hasPageImage = computed(() => Boolean(props.page.imageWidth && props.page.imageHeight))
+
 const upload = useUploadStore()
 const library = useLibraryStore()
 const queue = useSolveQueue()
@@ -340,8 +343,8 @@ function pauseQueue(): void {
         <el-button :disabled="!canMerge || busy" @click="mergeSelected">
           {{ COPY.workbench.mergeSelected }}
         </el-button>
-        <!-- 空页（needs_review / questionCount=0）也能框选：走页级 crop（api-spec §5.2） -->
-        <el-button :disabled="busy" @click="openCrop(null)">
+        <!-- 空页（needs_review / questionCount=0）也能框选：走页级 crop（api-spec §5.2）；纯文本页无图可框 -->
+        <el-button v-if="hasPageImage" :disabled="busy" @click="openCrop(null)">
           {{ COPY.workbench.crop }}
         </el-button>
         <el-button :disabled="busy" @click="reparseOpen = true">
@@ -409,7 +412,12 @@ function pauseQueue(): void {
           >
             {{ COPY.workbench.split }}
           </el-button>
-          <el-button link size="small" @click="openCrop(question.id)">
+          <el-button
+            v-if="hasPageImage || queueById.get(question.id)?.state === 'invalid'"
+            link
+            size="small"
+            @click="openCrop(question.id)"
+          >
             {{
               queueById.get(question.id)?.state === 'invalid'
                 ? COPY.workbench.replaceStem

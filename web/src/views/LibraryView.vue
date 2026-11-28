@@ -154,7 +154,7 @@ watch(tab, (next) => {
     <header class="library-head">
       <h1 class="glean-h1" tabindex="-1">{{ COPY.titles.library }}</h1>
       <div class="library-head__actions">
-        <el-radio-group :model-value="subject" size="small" @change="switchSubject($event as string)">
+        <el-radio-group class="library-subject" :model-value="subject" size="small" @change="switchSubject($event as string)">
           <el-radio-button v-for="item in subjectOptions" :key="item.code" :value="item.code">
             {{ item.label }}
           </el-radio-button>
