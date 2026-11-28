@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.28**（2026-11-28）
+> 版本：**v1.29**（2026-11-28）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -8,7 +8,7 @@
 
 ## 0. 必读摘要（先读这 30 行）
 
-1. 本文档定义 **22 张表、65 个端点、6 个 SSE 事件（另有 1 条心跳注释）、42 个错误码**。
+1. 本文档定义 **22 张表、68 个端点、6 个 SSE 事件（另有 1 条心跳注释）、42 个错误码**。
 2. 两类角色：**注册用户**（`Authorization: Bearer`）、**管理员**（同上 + `role=ADMIN`，仅可访问 `/api/admin/**`）。**匿名只可访问 `/api/auth/*` 与健康检查**——2026-11-28 取消「未登录访客」；**v1.26 起 `/api/public/**` 已收紧为仅管理员可读**（见 §5.8 与铁律 6）。
 3. 三种任务态：**解题态**（发题→拆题→逐题求解）、**维护态**（待定区→确认/修正→归档）、**复习态**（清单→会话→回写掌握度）。
 4. 一页多题是**一等公民**：`POST /api/pages` 返回 `questions[]`，前端按 `orderIndex` 串行逐题调 SSE。
@@ -178,8 +178,8 @@
 | `id` `id` | bigint PK | ✓ | |
 | `user_id` `userId` | bigint FK | ✓ | 归属 |
 | `status` `status` | varchar(20) | ✓ | `parsed` \| `needs_review` |
-| `source` `source` | varchar(20) | ✓ | `PASTE` \| `UPLOAD` \| `CAPTURE` |
-| `image_path` `imagePath` | varchar(300) | ✓ | 落盘相对路径，**不下发给前端** |
+| `source` `source` | varchar(20) | ✓ | `PASTE` \| `UPLOAD` \| `CAPTURE`（`PASTE` 自 v1.29 起**可以是纯文本建页、无配图**） |
+| `image_path` `imagePath` | varchar(300) | | 落盘相对路径，**不下发给前端**；**文本建页（v1.29，`source=PASTE` 且无图）时为空** |
 | `image_width` / `image_height` `imageWidth`/`imageHeight` | int | | 像素 |
 | `image_bytes` `imageBytes` | int | | 字节数 |
 | `question_count` `questionCount` | int | ✓ | 默认 0 |
@@ -199,6 +199,7 @@
 | `subject` `subject` | varchar(20) | ✓ | `MATH` \| `NETWORK` |
 | `stem_md` `stemMd` | text | ✓ | 题面 Markdown，公式用 `$...$` / `$$...$$` |
 | `stem_blocks` `stemBlocks` | jsonb | | 结构块（可空）：`[{type:"text"\|"formula"\|"table"\|"image", ...}]` |
+| `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**）；前端**不得**自行截断正文伪造 |
 | `split_confidence` `splitConfidence` | numeric(3,2) | | **只读**（v1.23）：识图阶段该题的模型自评置信度 0~1 两位小数；`null` = 未提供。用于前端提示「识别可能有误」与人工优先核对，**不参与任何自动判定** |
 | `split_bbox` `splitBbox` | jsonb | | **只读**（v1.23）：识图阶段该题在原图上的相对位置 `{x,y,w,h}`（0~1 比例，x/y 为左上角）；`null` = 未提供。可用于框选对话框的初始区域 |
 | `solve_state` `solveState` | varchar(20) | ✓ | `pending`\|`running`\|`done`\|`skipped`\|`failed`\|`invalid`（v1.16 新增：题面经复核确认不足，本题作废、不生成沉淀） |
@@ -323,6 +324,7 @@
 | `user_id` `userId` | bigint FK | ✓ | |
 | `title` `title` | varchar(120) | ✓ | |
 | `knowledge_point_id` `knowledgePointId` | bigint NULL | | 可为「未挂载」 |
+| `origin` `origin` | varchar(16) | ✓ | **v1.29 新增**：`MANUAL` \| `SEDIMENT` \| `SUGGEST`；由**服务端**按创建路径写入，缺省 `MANUAL`；前端只读 |
 | `summary_md` `summaryMd` | text | | 由用户或聚合建议生成的概述，**不复制沉淀正文** |
 | `sediment_count` `sedimentCount` | int | | 派生值，由 `card_sediment` 统计 |
 | `created_at` / `updated_at` | timestamptz | ✓ | |
@@ -483,7 +485,7 @@
 |---|---|---|
 | `subject` | `MATH`, `NETWORK`（**v1.26 起取值以 `subject` 词表为准**；种子只有这两项，自动识别与模型造词属 v1.29） | `question.subject`、`sediment.subject`、`subject.code` |
 | `pageStatus` | `parsed`, `needs_review` | `page.status` |
-| `pageSource` | `PASTE`, `UPLOAD`, `CAPTURE` | `page.source` |
+| `pageSource` | `PASTE`, `UPLOAD`, `CAPTURE` | `page.source`（`PASTE` = 粘贴文本建页，v1.29 起无图也合法） |
 | `solveState` | `pending`, `running`, `done`, `skipped`, `failed`, `invalid` | `question.solveState`（`invalid` = 题面作废，v1.16） |
 | `questionSource` | `AUTO_SPLIT`, `MANUAL_CROP`, `MANUAL_SPLIT` | `question.createSource` |
 | `sessionMode` | `SOLVE`, `FOLLOWUP`, `CHAT` | `session.mode` |
@@ -504,6 +506,7 @@
 | `userRole` | `USER`, `ADMIN` | `app_user.role`、`me.role`（v1.26） |
 | `subjectOrigin` | `SEED`, `MODEL`, `ADMIN` | `subject.origin`（v1.26；`MODEL` = 模型造词） |
 | `subjectStatus` | `ACTIVE`, `PENDING`, `DISABLED` | `subject.status`（v1.26；`PENDING` = 待管理员确认，题目照常可用） |
+| `cardOrigin` | `MANUAL`, `SEDIMENT`, `SUGGEST` | `card.origin`（v1.29） |
 
 > **枚举大小写规则**：任务类/身份类用 `UPPER_SNAKE`；状态类用 `lower_snake`；`mastery` 用数字。**不要**在前端维护第二套映射文案表之外的命名。
 
@@ -610,13 +613,14 @@ queued → running → done
 
 ---
 
-### 5.2 页面与题目（12 个）
+### 5.2 页面与题目（13 个）
 
 #### `POST /api/pages` ⭐核心
 - 鉴权：用户｜限流 10 次/分钟/用户｜**必带** `Idempotency-Key`
 - 请求：`multipart/form-data`
-  - `file`: 图片二进制（jpg/png/webp，≤10MB）
-  - `source`: `PASTE` \| `UPLOAD` \| `CAPTURE`
+  - `file`: 图片二进制（jpg/png/webp，≤10MB）—— **与 `text` 二选一**
+  - `text`: **v1.29** 纯文本题面（≤4000 字）—— **与 `file` 二选一**；无图时 `source` 必须是 `PASTE`
+  - `source`: `PASTE` \| `UPLOAD` \| `CAPTURE`（有 `text` 传 `PASTE`；两者都缺或都传 → `GLEAN-2009`）
   - `subject`: `MATH` \| `NETWORK`（用户可选；不传则自动判定）
   - `hint`: 可选文本（如「第三题开始」）
 - 响应 `201`：
@@ -644,6 +648,7 @@ queued → running → done
   - `GLEAN-2005` 题目数超上限（>10）→ 返回 201 + `status="needs_review"` + `detectNote`，前端提示「已识别 N 题，超过 10 题上限，请框选前 10 题」
   - 模型拆题调用失败（超时 / 两次 JSON 解析均不合法）→ **仍返回 201**，`status="needs_review"`，`detectNote="解析服务暂不可用，请手动框选或重新拆题"`（**不新增错误码**，前端按 `needs_review` 统一渲染）
   - `GLEAN-2007` 幂等键冲突（同 key 不同用户/不同端点）
+  - `GLEAN-2009` **v1.29**：`file` 与 `text` 同时缺失或同时出现、`text` 超 4000 字、`source` 与入参形态不符（`details.reason` 给可操作提示）
 - 说明：
   - 拆题失败的**兜底不是报错**，而是 `needs_review`（PRD §3.3 可降级）。
   - 服务端在此端点内完成：存盘 → 视觉模型识图 → 拆题 → 建 page + N 条 question（`solveState=pending`）。**不自动求解**。
@@ -733,6 +738,21 @@ queued → running → done
 - 响应 `200`：分页包，`items[]` 为 `{id, mode, title, lastActiveAt}`
 
 ---
+
+#### `PATCH /api/questions/{questionId}/subject` （v1.29）
+
+- 鉴权：用户（仅本人的题）｜限流 30 次/分钟/用户｜**幂等**（同值重复提交返回 `200`，不报错）
+- 请求：`application/json`
+
+```json
+{ "subject": "NETWORK" }
+```
+
+- 响应 `200`：`{ "id": 31, "subject": "NETWORK", "updatedAt": "2026-11-28T10:00:00Z" }`
+- 特有错误：
+  - `GLEAN-2009` 参数非法（`subject` 不在词表内，或该词条 `status != ACTIVE`），`details.reason` 给可操作提示
+  - `GLEAN-2006` 题目不存在 ｜ `GLEAN-1006` 越权
+- 说明：供「自动识别学科不准，用户手改」。只改 `question.subject`；**已解答的题改了学科不重算解答**（学科只影响检索、分组与统计）。与 §5.10 管理员 `merge` 互不冲突。
 
 ### 5.3 求解与追问（3 个，均为 SSE）
 
@@ -1037,7 +1057,7 @@ queued → running → done
 
 ---
 
-### 5.9 文件、任务、用量、追溯、导出（6 个）
+### 5.9 文件、任务、用量、追溯、导出、元数据与个人统计（8 个）
 
 #### `GET /api/files/{kind}/{id}`
 - 鉴权：用户（文件归属校验）
@@ -1092,6 +1112,32 @@ queued → running → done
 - 鉴权：公开
 - 响应 `200`：`{ "subject": ["MATH","NETWORK"], "solveState": [...], ... }`；实现**可**额外返回 `labels` 对象（枚举键 → 中文标签，如 `{"solveState":{"pending":"待解答"}}`），前端**可选**使用，缺失时回退本地映射。
 - 说明：供前端开发期做一致性自检（`pnpm check:enums`），**生产可由前端静态维护**。
+
+#### `GET /api/meta/subjects` （v1.29）
+- 鉴权：用户（**不需要 ADMIN**；与 §5.10 的 `/api/admin/subjects` 区分——本端点只读、只返回 `ACTIVE`）
+- 响应 `200`：
+
+```json
+[ { "code": "MATH", "label": "高等数学", "questionCount": 40, "sortOrder": 10 },
+  { "code": "NETWORK", "label": "计算机网络", "questionCount": 0, "sortOrder": 20 } ]
+```
+
+- 说明：供建页与「改学科」下拉框使用。按 `sortOrder` 升序；**非 `ACTIVE` 一律不返回**。前端**不得写死**学科列表（v1.26 起学科以词表为准）。
+
+#### `GET /api/me/stats` （v1.29）
+- 鉴权：用户
+- 响应 `200`：
+
+```json
+{ "questions": { "total": 128, "solved": 96 },
+  "sediments": { "total": 74, "pending": 3, "confirmed": 68 },
+  "cards": { "total": 12 },
+  "reviews": { "dueToday": 5, "completed7d": 33 },
+  "mastery": { "touched": 21, "mastered": 6 },
+  "active": { "streakDays": 4, "days7d": 5 } }
+```
+
+- 说明：「我的」页**唯一**数据来源。全部为派生统计，按当前用户实时算，**不建缓存表**；空账号返回全零对象（**不返回 `null`、不 404**）。`mastery.mastered` 口径见 §4.2（`mastery=3`）。
 
 ---
 
@@ -1195,7 +1241,9 @@ queued → running → done
 ---
 
 ## 5.11 端点总数
-认证 5 + 页面题目 12 + 求解追问 3 + 会话 3 + 沉淀 8 + 库与卡片 10 + 复习 5 + 公共库 3 + 其他 6 + 管理台 10（含导入 3）= **65 个端点**。
+认证 5 + 页面题目 13 + 求解追问 3 + 会话 3 + 沉淀 8 + 库与卡片 10 + 复习 5 + 公共库 3 + 其他 8 + 管理台 10（含导入 3）= **68 个端点**。
+
+> v1.29 新增 3 个：`PATCH /api/questions/{questionId}/subject`（页面题目组）、`GET /api/meta/subjects`、`GET /api/me/stats`（其他组）。
 
 ---
 
@@ -1336,7 +1384,7 @@ data: {"messageId":401,"usage":{"tokensIn":1200,"tokensOut":380},"jobId":77}
 
 ---
 
-## 7. 错误码总表（40 个）
+## 7. 错误码总表（42 个）
 
 > 前端动作列是本契约的一部分：前端必须按此行为处理，不得自行发挥。
 > 全部错误均为 `{code,message,details,traceId}` 结构。
@@ -1553,6 +1601,7 @@ mock/
 
 | v1.27 | 2026-11-28 | **公共库 CSV 导入入契约**（核实 `docs/backend-admin-import-001.md`、`docs/agent-todos-023-impl-001/002.md` 三份交付，并自查代码/库/测试）：① 新增 **§3.21 `public_import_batch`、§3.22 `public_import_row`**（导入批次与逐行留痕，`before/after` 快照支持回滚）——表数 20 → **22**；② §5.10 增**导入三端点**（`import/preview` multipart、`import`、`import/{batchId}/rollback`），管理台端点 7 → **10**，端点总数 62 → **65**；③ **A113 已落地**：§5.1 `role` 由「实现未返回」改为「已返回」（`MeResponse` 第七键，读库）；④ CSV 口径澄清：真实文件**无 `options_md` 列**，选择题校验＝「从 `stem_md` 提取选项字母 + `answer` 必须写成 `选 X：<选项原文逐字>`」，`final_answer` 作为 `answer` 别名接受；⑤ 幂等与状态机写明：`apply` 对已 `applied` 批次返回全零计数、同 `sha256` 复用旧批次（前端以响应 `batchId` 为准）、`rollback` 仅 `applied` 可回滚且超 24 小时需 `?force=true`、回滚遇沉淀引用时置 `is_active=false` 而非物理删；⑥ **遗留语义告示**：导入的「文件过大 / 批次状态不对」当前复用 `GLEAN-2009`（message 为「拆分或框选参数非法」，语义不贴），已派发 **A114** 新增 `GLEAN-2010`/`GLEAN-2011`，批准后 v1.28 收编，在此之前前端显示 `details.reason`。**本版不含**：`page.source=TEXT`、文本建页入参、`question.short_answer`（对话式，顺延 v1.28）；`card.origin`、`GET /api/me/stats`（v1.29）；学科自动识别接线与 `GET /api/meta/subjects`（v1.30） | B、C 同步升 v1.27 |
 | v1.28 | 2026-11-28 | **导入错误码自立门户 + `summary` 形状校正**（核实 `docs/backend-todos-024-impl-001.md`、`docs/agent-todos-024-impl-001.md`，并自查代码行/库/测试）：① 新增 **`GLEAN-2010 IMPORT_INVALID`（400）** 与 **`GLEAN-2011 IMPORT_STATE_INVALID`（409）**，`PublicImportService` 六处 `SPLIT_CROP_INVALID` 全部替换（复查该文件 **0 残留**，crop/split 的 2009 用途一处未动）；错误码 40 → **42**；② **§5.10 导入 `summary` 校正为五键 `{new, update, unchanged, conflict, error}`**——v1.27 写成四键 `{new, update, skip, error}` 是**我的错**（照抄交付文档未核代码），并写明 `summary.error` 不含 `conflict`、而库内 `error_count` 含 `conflict`；③ §5.10 补「CSV 单元格校验」清单（`stem_md` 10–2000 且禁 `\(`/`\[`、`solution_md` ≥40、`provenance` 五键、`verifiedBy` 三值、`verified` 降级即 `conflict`、同知识点题干去重）；④ 三处「特有错误」由 `GLEAN-2009` 改为 2010/2011，v1.27 的「语义告示」段落撤销。**本版不含**：`page.source=TEXT`/`question.short_answer`（对话式 v1.29）、`card.origin`/`GET /api/me/stats`（v1.30）、学科自动识别接线（v1.31）、5 MB / 2000 行额度放宽（A116 待裁决） | B、C 同步升 v1.28 |
+| v1.29 | 2026-11-28 | **对话式 / 卡片来源 / 个人统计 / 学科元数据入契约**（为统一派发批次 `docs/agent-todos-026.md` 锁字段）：① `POST /api/pages` 增 **`text` 入参**（≤4000 字，与 `file` **二选一**；无图时 `source=PASTE`），`page.image_path` 改为可空，两类冲突或超长 → `GLEAN-2009`；**并纠正 v1.27 的措辞**：文本建页用已有的 `PASTE`，**不引入 `TEXT` 值、无需迁移**；② `question` 增 **`short_answer`**（varchar(200)，`done` 时由服务端从 `final_answer` 抽首句，抽不出即 `null`）；③ `card` 增 **`origin`**（`MANUAL`/`SEDIMENT`/`SUGGEST`，服务端写入）+ §4.1 新增 `cardOrigin` 枚举；④ 新增 **`PATCH /api/questions/{questionId}/subject`**（用户改自己的学科，幂等，`GLEAN-2009` 非法/`GLEAN-2006` 不存在）；⑤ 新增 **`GET /api/meta/subjects`**（非管理员只读词表，仅 `ACTIVE`）；⑥ 新增 **`GET /api/me/stats`**（「我的」页唯一来源，六组派生统计，空账号返回全零对象）。端点 65 → **68**；§7 标题漏改的「40 个」一并纠正为 **42**。**本版不含**：学科自动识别接线（`SubjectResolver`，v1.30）、学科种子补到 10 项（等管理页验收）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.29 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。
