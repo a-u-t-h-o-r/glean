@@ -48,11 +48,14 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/auth", "/api/auth/**").permitAll()
-                        .requestMatchers("/api/public", "/api/public/**").permitAll()
                         .requestMatchers("/api/meta/enums").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
                         .permitAll()
+                        // A106：管理台全部端点仅 ADMIN，非 admin 一律 403 GLEAN-1006
+                        .requestMatchers("/api/admin", "/api/admin/**").hasRole("ADMIN")
+                        // A108：公共库对普通用户不可见（原为匿名白名单），只读端点也仅 ADMIN
+                        .requestMatchers("/api/public", "/api/public/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, ex) -> errorWriter.write(response,

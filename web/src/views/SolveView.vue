@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import MarkdownView from '@/components/MarkdownView.vue'
 import MethodRefsLine from '@/components/MethodRefsLine.vue'
-import { getQuestion, retryQuestion, skipQuestion, streamSolve } from '@/api/questions'
+import { getQuestion, retryQuestion, skipQuestion, streamMessage, streamSolve } from '@/api/questions'
 import { listMessages } from '@/api/sessions'
 import { ApiError } from '@/api/request'
 import type { Question, SessionMessage, SolveStage } from '@/api/types'
@@ -26,9 +26,6 @@ let abort: AbortController | null = null
 
 const questionId = computed(() => Number(props.questionId))
 
-const answers = computed(() =>
-  messages.value.filter((item) => item.role === 'ASSISTANT' && item.contentMd),
-)
 
 const stateLabel = computed(() => {
   switch (question.value?.solveState) {
@@ -120,8 +117,99 @@ onMounted(() => {
   void load()
 })
 
+/** B60：追问 composer 的状态 */
+const followupText = ref('')
+const followupSending = ref(false)
+const followupStream = ref('')
+const followupError = ref<{ code: string; message: string } | null>(null)
+const followupClarify = ref<string | null>(null)
+let followupAbort: AbortController | null = null
+
+const thread = computed(() =>
+  messages.value.filter((item) => item.contentMd && (item.role === 'USER' || item.role === 'ASSISTANT')),
+)
+
+const canFollowup = computed(() => Boolean(question.value?.latestSessionId) && !followupSending.value)
+
+const followupPlaceholderText = computed(() =>
+  question.value?.latestSessionId ? COPY.solve.followupPlaceholder : COPY.solve.followupNeedSolve,
+)
+
+const composerHint = computed(() =>
+  question.value?.latestSessionId ? COPY.solve.followupHint : COPY.solve.followupNeedSolve,
+)
+
+/** 追问要挂在当前的解题会话上；没有会话就先让用户解一次（契约：解题/追问会话由 solve 自动创建） */
+function onFollowupKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey) return
+  event.preventDefault()
+  void sendFollowup()
+}
+
+async function reloadMessages(sessionId: number): Promise<void> {
+  try {
+    const page = await listMessages(sessionId, { size: 100 })
+    messages.value = page.items
+  } catch {
+    // 历史拉取失败不影响刚完成的追问，保持现有内容
+  }
+}
+
+async function sendFollowup(): Promise<void> {
+  const current = question.value
+  const content = followupText.value.trim()
+  if (!current || !content || followupSending.value) return
+  const sessionId = current.latestSessionId
+  if (!sessionId) {
+    followupError.value = { code: 'GLEAN-3001', message: COPY.solve.followupNeedSolve }
+    return
+  }
+  followupSending.value = true
+  followupError.value = null
+  followupClarify.value = null
+  followupStream.value = ''
+  followupAbort = new AbortController()
+  try {
+    await streamMessage(
+      sessionId,
+      { content, anchors: { questionId: current.id, stepNo: null, quote: '' } },
+      {
+        onDelta: (payload) => {
+          followupStream.value += payload.text
+        },
+        onNeedClarify: (payload) => {
+          followupClarify.value = payload.question
+        },
+        onError: (payload) => {
+          followupError.value = { code: payload.code, message: payload.message }
+        },
+      },
+      { signal: followupAbort.signal },
+    )
+    followupText.value = ''
+    await reloadMessages(sessionId)
+  } catch (cause) {
+    if (cause instanceof ApiError) {
+      const message =
+        cause.code === 'GLEAN-3002'
+          ? COPY.solve.followupArchived
+          : cause.code === 'GLEAN-3001'
+            ? COPY.solve.followupMissing
+            : cause.message || COPY.solve.followupFailed
+      followupError.value = { code: cause.code, message }
+    } else {
+      followupError.value = { code: 'GLEAN-3008', message: COPY.solve.followupFailed }
+    }
+  } finally {
+    followupAbort = null
+    followupStream.value = ''
+    followupSending.value = false
+  }
+}
+
 onBeforeUnmount(() => {
   abort?.abort()
+  followupAbort?.abort()
 })
 
 async function startSolve(): Promise<void> {
@@ -257,20 +345,73 @@ async function giveUp(): Promise<void> {
         :description="`${COPY.workbench.errorCode} ${solveError.code}`"
       />
 
-      <article v-if="answers.length === 0 && !streaming && !solving" class="glean-card solve-note">
+      <article v-if="thread.length === 0 && !streaming && !solving" class="glean-card solve-note">
         <p>{{ COPY.workbench.answerEmpty }}</p>
         <p class="solve-note__hint">{{ COPY.solve.noSession }}</p>
       </article>
 
-      <article v-for="item in answers" :key="item.id" class="glean-card solve-answer">
-        <MarkdownView :source="item.contentMd ?? ''" :anchor-key="item.id" />
-        <MethodRefsLine :message-id="item.id" :refs="item.refs" />
-      </article>
+      <template v-for="item in thread" :key="item.id">
+        <article v-if="item.role === 'USER'" class="solve-bubble">
+          <span class="solve-bubble__who">{{ COPY.solve.youPrefix }}</span>
+          <p class="solve-bubble__text">{{ item.contentMd }}</p>
+        </article>
+        <article v-else class="glean-card solve-answer">
+          <MarkdownView :source="item.contentMd ?? ''" :anchor-key="item.id" />
+          <MethodRefsLine :message-id="item.id" :refs="item.refs" />
+        </article>
+      </template>
 
       <article v-if="solving" class="glean-card solve-answer">
         <p v-if="stageLabel" class="solve-answer__stage">{{ stageLabel }}</p>
         <MarkdownView :source="streaming" streaming :placeholder="COPY.solve.solvingHint" />
       </article>
+
+      <article v-if="followupStream" class="glean-card solve-answer">
+        <MarkdownView :source="followupStream" streaming />
+      </article>
+
+      <el-alert
+        v-if="followupClarify"
+        class="solve-alert"
+        type="warning"
+        :closable="false"
+        :title="``"
+      />
+
+      <el-alert
+        v-if="followupError"
+        class="solve-alert"
+        type="error"
+        :closable="false"
+        :title="followupError.message"
+        :description="` `"
+      />
+
+      <section class="solve-composer" :class="{ 'is-busy': followupSending }">
+        <label class="sr-only" for="solve-followup">{{ COPY.solve.followupPlaceholder }}</label>
+        <el-input
+          id="solve-followup"
+          v-model="followupText"
+          type="textarea"
+          :rows="2"
+          resize="none"
+          :placeholder="followupPlaceholderText"
+          :disabled="followupSending || !question?.latestSessionId"
+          @keydown="onFollowupKeydown"
+        />
+        <div class="solve-composer__bar">
+          <span class="solve-composer__hint">{{ composerHint }}</span>
+          <el-button
+            type="primary"
+            size="small"
+            :loading="followupSending"
+            :disabled="!canFollowup || followupText.trim().length === 0"
+            @click="sendFollowup"
+          >
+            {{ followupSending ? COPY.solve.followupSending : COPY.solve.followupSend }}
+          </el-button>
+        </div>
+      </section>
     </template>
   </section>
 </template>
@@ -337,5 +478,52 @@ async function giveUp(): Promise<void> {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.solve-bubble {
+  align-self: flex-end;
+  max-width: 72%;
+  padding: 10px 14px;
+  border-radius: 12px 12px 4px 12px;
+  background: var(--glean-accent-soft, #eef2ff);
+}
+
+.solve-bubble__who {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--glean-text-muted);
+}
+
+.solve-bubble__text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.solve-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--glean-border, #e4e7ec);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.solve-composer.is-busy {
+  opacity: 0.9;
+}
+
+.solve-composer__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.solve-composer__hint {
+  font-size: 12px;
+  color: var(--glean-text-muted);
 }
 </style>

@@ -13,6 +13,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.glean.common.error.GleanException;
 import com.glean.common.web.ErrorResponseWriter;
+import com.glean.domain.entity.AppUser;
+import com.glean.mapper.AppUserMapper;
 import com.glean.service.JwtService;
 
 import jakarta.servlet.FilterChain;
@@ -32,10 +34,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final ErrorResponseWriter errorWriter;
+    private final AppUserMapper appUserMapper;
 
-    public JwtAuthenticationFilter(JwtService jwtService, ErrorResponseWriter errorWriter) {
+    public JwtAuthenticationFilter(JwtService jwtService, ErrorResponseWriter errorWriter,
+            AppUserMapper appUserMapper) {
         this.jwtService = jwtService;
         this.errorWriter = errorWriter;
+        this.appUserMapper = appUserMapper;
     }
 
     @Override
@@ -49,8 +54,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = header.substring(BEARER.length()).trim();
         try {
             Long userId = jwtService.verifyAccessToken(token);
+            // A106：角色读库，不再写死 ROLE_USER（改角色无需重新签发 token）
+            String role = "USER";
+            AppUser user = appUserMapper.selectById(userId);
+            if (user == null) {
+                log.debug("jwt subject not found: userId={}", userId);
+                errorWriter.write(response, com.glean.common.error.ErrorCode.UNAUTHENTICATED);
+                return;
+            }
+            if ("ADMIN".equalsIgnoreCase(user.getRole())) {
+                role = "ADMIN";
+            }
             var authentication = new UsernamePasswordAuthenticationToken(
-                    userId, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                    userId, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
             SecurityContextHolder.getContext().setAuthentication(authentication);
         } catch (GleanException e) {
             log.debug("jwt rejected: {}", e.errorCode().code());

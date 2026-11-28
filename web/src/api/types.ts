@@ -56,6 +56,12 @@ export interface ApiErrorBody {
 
 /* ===== §3.1 用户 / §5.1 认证 ===== */
 
+/**
+ * 账号角色：`refactor-consolidated-001.md` §2 v1.28 计划落 `app_user.role`，
+ * api-spec v1.25 尚未发布该字段 → 这里只做可选声明，缺失时由 `useAdminStore` 探测。
+ */
+export type AdminRole = 'USER' | 'ADMIN'
+
 export interface Profile {
   subject: Subject | null
   target: string | null
@@ -69,6 +75,8 @@ export interface Me {
   profile: Profile | null
   profileCompleted: boolean
   createdAt: string
+  /** v1.28 计划字段；当前后端可能不下发，缺失时以「能力探测」为准（stores/admin.ts） */
+  role?: AdminRole | null
 }
 
 export interface AuthSessionResult {

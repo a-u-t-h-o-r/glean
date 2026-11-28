@@ -28,6 +28,9 @@ public class AppUser {
 
     private Boolean profileCompleted;
 
+    /** USER | ADMIN（A106）。 */
+    private String role;
+
     private OffsetDateTime createdAt;
 
     private OffsetDateTime updatedAt;

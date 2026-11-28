@@ -3,10 +3,12 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { useAdminStore } from '@/stores/admin'
 import { ApiError } from '@/api/request'
 import { COPY } from '@/utils/copy'
 
 const auth = useAuthStore()
+const admin = useAdminStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -49,7 +51,10 @@ async function submit(): Promise<void> {
         displayName: form.displayName,
       })
     }
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/workbench'
+    // 双入口分流（B76）：管理员直接进管理台；显式 redirect 优先
+    const explicit = typeof route.query.redirect === 'string' ? route.query.redirect : null
+    const capability = await admin.ensure()
+    const redirect = explicit ?? (capability === 'admin' ? '/admin/dashboard' : '/workbench')
     await router.replace(redirect)
   } catch (error) {
     const message = error instanceof ApiError ? error.message : COPY.common.retry

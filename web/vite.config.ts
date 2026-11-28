@@ -19,13 +19,16 @@ export default defineConfig(({ mode }) => {
       port,
       strictPort: true,
       // Windows 上 chokidar 撞到被占用的临时文件会直接 EBUSY 退出整个 dev server：
-      // .tmp 下有构建临时目录与浏览器 profile，编辑器原子写会留下 *.tmpdir/*.tmp。
+      // .tmp 下有构建临时目录与浏览器 profile，编辑器原子写会留下 *.tmpdir/*.tmp，
+      // JetBrains 系列还会留 `*.vue~RF<hex>.TMP`（大写、且带 ~RF 前缀）。
       watch: {
         ignored: [
           '**/.tmp/**',
           '**/.tmp-browser/**',
           '**/*.tmpdir/**',
           '**/*.tmp',
+          '**/*.TMP',
+          '**/*~RF*',
           '**/.npm-cache/**',
           '**/mock/fixtures/**',
         ],

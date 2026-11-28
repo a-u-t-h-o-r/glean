@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.25**（2026-11-28）
+> 版本：**v1.26**（2026-11-28）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -8,8 +8,8 @@
 
 ## 0. 必读摘要（先读这 30 行）
 
-1. 本文档定义 **19 张表、55 个端点、6 个 SSE 事件（另有 1 条心跳注释）、40 个错误码**。
-2. 两类角色：**注册用户**（`Authorization: Bearer`）、**管理员**（同上 + `role=ADMIN`，仅可访问 `/api/admin/**`）。**匿名只可访问 `/api/auth/*` 与健康检查**——2026-11-28 取消「未登录访客」，`/api/public/**` 目标为"仅管理员可读"（见 §1 说明）。
+1. 本文档定义 **20 张表、62 个端点、6 个 SSE 事件（另有 1 条心跳注释）、40 个错误码**。
+2. 两类角色：**注册用户**（`Authorization: Bearer`）、**管理员**（同上 + `role=ADMIN`，仅可访问 `/api/admin/**`）。**匿名只可访问 `/api/auth/*` 与健康检查**——2026-11-28 取消「未登录访客」；**v1.26 起 `/api/public/**` 已收紧为仅管理员可读**（见 §5.8 与铁律 6）。
 3. 三种任务态：**解题态**（发题→拆题→逐题求解）、**维护态**（待定区→确认/修正→归档）、**复习态**（清单→会话→回写掌握度）。
 4. 一页多题是**一等公民**：`POST /api/pages` 返回 `questions[]`，前端按 `orderIndex` 串行逐题调 SSE。
 5. 沉淀抽取是**异步**的：SSE `done` 事件带 `jobId`，前端轮询 `GET /api/jobs/{jobId}`。
@@ -28,7 +28,7 @@
 | 3 | 一条沉淀只属于一个用户；任何接口不得跨用户返回数据，越权一律 `GLEAN-1006`。 |
 | 4 | 卡片是**视图**不是新事实：卡片不复制沉淀正文，只引用 `sedimentId`。 |
 | 5 | 公共库对象**只读**；个人对象不得写入公共表（`knowledge_point` / `public_question` 无写端点）。 |
-| 6 | 匿名只能访问 `/api/auth/*` 与 `/actuator/health`，其余一律 `GLEAN-1001`；**公共库 `/api/public/**` 目标为仅管理员可读**（PRD v1.1 决议），落地前暂保留匿名只读并在实现中收紧。 |
+| 6 | 匿名只能访问 `/api/auth/*` 与 `/actuator/health`，其余一律 `GLEAN-1001`；**公共库 `/api/public/**` 仅管理员可读**（PRD v1.1 决议；v1.26 已收紧——匿名 `401 GLEAN-1001`、普通用户 `403 GLEAN-1006`）。 |
 | 7 | 所有错误响应必须带统一错误包与 `X-Trace-Id`，禁止裸 500 文本。 |
 | 8 | SSE 事件名与载荷键名逐字固定，**只追加不修改**（演进见 §10）。 |
 | 9 | 分页一律 1-based；列表一律返回 `{items,page,size,total,hasNext}`。 |
@@ -137,7 +137,7 @@
 
 ---
 
-## 3. 数据字典（19 张表）
+## 3. 数据字典（20 张表）
 
 > 命名：表名 `snake_case` 单数；JSON 中字段名 `camelCase`（如 `solveState`）。下文「字段」列给 **DB 列名 / JSON 键名** 对照。
 > 所有表默认含 `created_at timestamptz not null default now()`；含 `updated_at` 的表由触发器维护。
@@ -153,6 +153,7 @@
 | `display_name` `displayName` | varchar(50) | ✓ | 默认取 username |
 | `profile` `profile` | jsonb | | 轻画像：`{subject: "MATH", target: "期末", level: "中等", skippable: true}`，字段可空 |
 | `profile_completed` `profileCompleted` | boolean | ✓ | 是否完成 3–5 问（可跳过，跳过记 false） |
+| `role` `role` | varchar(16) | ✓ | `USER` \| `ADMIN`，默认 `USER`（v1.26）。**角色读库**：改角色即时生效，不需要重新签发 token |
 | `created_at` `createdAt` | timestamptz | ✓ | |
 | `updated_at` `updatedAt` | timestamptz | ✓ | |
 
@@ -428,6 +429,19 @@
 | `status_code` `statusCode` | smallint | ✓ | 首次状态码 |
 | `created_at` `createdAt` | timestamptz | ✓ | 30 天后清理 |
 
+### 3.20 `subject` — 学科词表（v1.26）
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` `code` | varchar(32) PK | ✓ | `^[A-Z][A-Z0-9_]{0,31}$`；入库后**永不改名** |
+| `label` `label` | varchar(50) | ✓ | 展示名（如「数学」），管理员可改 |
+| `origin` `origin` | varchar(8) | ✓ | `SEED` / `MODEL` / `ADMIN`（谁创建的） |
+| `status` `status` | varchar(10) | ✓ | `ACTIVE` / `PENDING` / `DISABLED`；取代原先的 `is_active` |
+| `sort_order` `sortOrder` | int | | 下拉排序，可空 |
+| `created_at` `createdAt` | timestamptz | ✓ | |
+
+> 现只有种子两项 `MATH`/`NETWORK`（`SEED`+`ACTIVE`）。`PENDING` 语义＝模型造词待管理员确认：**题目照常可用**，但不出现在筛选下拉。学科自动识别接线（`SubjectResolver`）与 `GET /api/meta/subjects`、`PATCH /api/questions/{id}/subject` 属 v1.29，本轮未实现。
+
 ---
 
 ## 4. 枚举与状态机
@@ -436,7 +450,7 @@
 
 | 枚举 | 取值（JSON 中的字面量） | 用于字段 |
 |---|---|---|
-| `subject` | `MATH`, `NETWORK` | `question.subject`、`sediment.subject` |
+| `subject` | `MATH`, `NETWORK`（**v1.26 起取值以 `subject` 词表为准**；种子只有这两项，自动识别与模型造词属 v1.29） | `question.subject`、`sediment.subject`、`subject.code` |
 | `pageStatus` | `parsed`, `needs_review` | `page.status` |
 | `pageSource` | `PASTE`, `UPLOAD`, `CAPTURE` | `page.source` |
 | `solveState` | `pending`, `running`, `done`, `skipped`, `failed`, `invalid` | `question.solveState`（`invalid` = 题面作废，v1.16） |
@@ -456,6 +470,9 @@
 | `relation` | `PREREQ`, `RELATED` | `knowledge_point_edge.relation` |
 | `solveStyle` | `step_by_step` | `POST /api/questions/{id}/solve` 请求体 `style`（M1 仅此一个值，白名单校验） |
 | `mergeStrategy` | `concat` | `POST /api/pages/{pageId}/questions/merge` 请求体 `strategy`（M1 仅此一个值，白名单校验） |
+| `userRole` | `USER`, `ADMIN` | `app_user.role`、`me.role`（v1.26） |
+| `subjectOrigin` | `SEED`, `MODEL`, `ADMIN` | `subject.origin`（v1.26；`MODEL` = 模型造词） |
+| `subjectStatus` | `ACTIVE`, `PENDING`, `DISABLED` | `subject.status`（v1.26；`PENDING` = 待管理员确认，题目照常可用） |
 
 > **枚举大小写规则**：任务类/身份类用 `UPPER_SNAKE`；状态类用 `lower_snake`；`mastery` 用数字。**不要**在前端维护第二套映射文案表之外的命名。
 
@@ -556,9 +573,9 @@ queued → running → done
 ```json
 { "id": 1, "username": "alice", "displayName": "Alice",
   "profile": { "subject": "MATH", "target": "期末", "level": "中等" },
-  "profileCompleted": true, "createdAt": "2026-11-01T10:00:00+08:00" }
+  "profileCompleted": true, "createdAt": "2026-11-01T10:00:00+08:00", "role": "USER" }
 ```
-- 说明：前端启动时的唯一身份来源；**不得**在本地持久化 username 之外的身份信息。
+- 说明：前端启动时的唯一身份来源；**不得**在本地持久化 username 之外的身份信息。`role` 为 `USER`/`ADMIN`（v1.26），前端据此决定是否展示管理台入口；它**不是**鉴权依据，服务端判断仍以 `/api/admin/**` 的 `403 GLEAN-1006` 为准。
 
 ---
 
@@ -964,20 +981,22 @@ queued → running → done
 
 ---
 
-### 5.8 公共库（3 个，只读）
+### 5.8 公共库（3 个，只读，**仅 ADMIN**）
+
+> v1.26 起本节三个端点的鉴权由「公开」收紧为 `role=ADMIN`（A108）：匿名 `401 GLEAN-1001`、普通用户 `403 GLEAN-1006`。**前端影响**：主站不得再向普通用户展示「公共库」页签，公共库管理能力改由管理台承接（见 §5.10）。
 
 #### `GET /api/public/knowledge-points`
-- 鉴权：公开
+- 鉴权：管理员（ADMIN）
 - 查询：`subject`、`level`、`parentId`、`page`、`size`
 - 响应 `200`：分页包，`items[]` 为 `{id, code, name, subject, level, parentId}`
 
 #### `GET /api/public/knowledge-points/{knowledgePointId}`
-- 鉴权：公开
+- 鉴权：管理员（ADMIN）
 - 响应 `200`：`{id, code, name, subject, level, descriptionMd, aliases, prereqIds:[], relatedIds:[], publicQuestionCount}`
 - 特有错误：`GLEAN-6001`
 
 #### `GET /api/public/questions/{publicQuestionId}`
-- 鉴权：公开
+- 鉴权：管理员（ADMIN）
 - 响应 `200`：`{id, knowledgePointId, subject, stemMd, solutionMd, answer, methodMd, pitfallsMd, difficulty, provenance}`
 - 特有错误：`GLEAN-6001`
 
@@ -1045,9 +1064,73 @@ queued → running → done
 
 ---
 
-## 5.10 端点总数
+### 5.10 管理台（7 个，**仅 ADMIN**）
 
-认证 5 + 页面题目 12 + 求解追问 3 + 会话 3 + 沉淀 8 + 库与卡片 10 + 复习 5 + 公共库 3 + 其他 6 = **55 个端点**。
+> 权限：本组全部端点要求 `role=ADMIN`（A106/A108）。匿名 → `401 GLEAN-1001`；普通用户 → `403 GLEAN-1006`。
+> 成本纪律：`estimatedCostCny` 直接聚合 `llm_call_log.cost_cny`，而单价仍是 DeepSeek 官方价、实际走百炼（A41 未做）→ **任何展示成本的界面必须与 `costNote` 同屏**，禁止单独展示金额。
+> 本组不含 CSV 导入三端点（预检 / 执行 / 批次回滚）——`A110–A112` 与审计表 `public_import_batch`/`public_import_row` 未实现，落在后续版本（迁移从 V14 起）。
+
+#### `GET /api/admin/stats`
+- 鉴权：管理员（ADMIN）
+- 查询：`from`、`to`（`yyyy-MM-dd`，可选；默认近 30 天，按 `Asia/Shanghai` 切天）
+- 响应 `200`：
+```json
+{ "range": { "from": "2026-10-30", "to": "2026-11-28" },
+  "totalCalls": 1235, "totalTokensIn": 812345, "totalTokensOut": 456789,
+  "estimatedCostCny": 2.3456, "costNote": "估算·价目未校准",
+  "byPurpose": [ { "purpose": "SOLVE", "calls": 420, "tokensIn": 120000, "tokensOut": 80000, "estimatedCostCny": 1.23 } ],
+  "byDay": [ { "date": "2026-11-28", "calls": 37, "tokensIn": 9000, "tokensOut": 6000, "estimatedCostCny": 0.12 } ],
+  "users": { "total": 301, "activeLast7d": 3 } }
+```
+- 说明：跨用户**聚合**，不含任何用户身份明细；`byPurpose[].purpose` 取值同 §4.1 `llmPurpose`；`costNote` 前端原文直出，不得改写成自己的措辞。
+
+#### `GET /api/admin/public-questions`
+- 鉴权：管理员（ADMIN）
+- 查询：`page`、`size`、`subject`、`knowledgePointId`、`q`（题干 ILIKE 模糊）、`isActive`（`true`/`false`）、`verifiedBy`
+- 响应 `200`：分页包（§2 统一形状），`items[]` 为：
+```json
+{ "id": 26, "knowledgePointId": 41, "knowledgePointCode": "MATH.CALC.LIMIT.EQUIV",
+  "subject": "MATH", "stemMd": "…", "finalAnswer": "…", "difficulty": 3,
+  "isActive": true, "verifiedBy": "assumed", "provenance": "{\"book\":\"…\"}",
+  "sedimentRefCount": 3, "updatedAt": "2026-11-28T10:00:00+08:00" }
+```
+- 说明：`sedimentRefCount` = 个人沉淀正文中出现 `[公共题#{id}]` 引用标记的条数（与 §6.7 规则 6 同一口径，不是外键计数）；`provenance` 是**字符串**（DB `jsonb` 列原样序列化），前端按文本展示、不得当对象解析；`verifiedBy` 见 §4.1/v1.11 三态。
+
+#### `PATCH /api/admin/public-questions/{publicQuestionId}`
+- 鉴权：管理员（ADMIN）
+- 请求：`{ "isActive": false }`（`isActive` 必填）
+- 响应 `200`：更新后的行（同上一端点 `items[]` 形状）
+- 特有错误：`GLEAN-6001`（公共题不存在）
+- 说明：**幂等**——同值重复调用返回 `200` 与原值相同；只改 `is_active`，**不做物理删除**（口径 96「删除＝停用」）。
+
+#### `GET /api/admin/subjects`
+- 鉴权：管理员（ADMIN）
+- 查询：`status`（`ACTIVE`/`PENDING`/`DISABLED`，可选）
+- 响应 `200`：`{ "items": [ … ], "total": 2 }`，`items[]` 为 `{code, label, origin, status, sortOrder, questionCount, sedimentCount}`
+
+#### `POST /api/admin/subjects/{code}/activate`
+- 鉴权：管理员（ADMIN）
+- 响应 `200`：单个 item（同上形状），`status` 变为 `ACTIVE`
+- 特有错误：`GLEAN-2006`（`code` 不存在）。**注意**：学科词表项不属于「知识点/公共题不存在」的范围，故不复用 `GLEAN-6001`。
+
+#### `POST /api/admin/subjects/{code}/disable`
+- 鉴权：管理员（ADMIN）
+- 响应 `200`：单个 item，`status` 变为 `DISABLED`
+- 特有错误：`GLEAN-2006`
+- 说明：停用后不再出现在学科下拉与 `GET /api/admin/subjects` 的默认筛选里，**历史数据不受影响**（`question.subject` 保留原 code）。
+
+#### `POST /api/admin/subjects/{code}/merge`
+- 鉴权：管理员（ADMIN）
+- 请求：`{ "into": "MATH" }`（`into` 必须是已存在且 `ACTIVE` 的词表 code）
+- 响应 `200`：`{ "code": "MODEL_KIN", "status": "DISABLED", "into": "MATH", "questionsRewritten": 1, "sedimentsRewritten": 0 }`
+- 特有错误：`GLEAN-2006`（源 code 或 `into` 不存在）、`GLEAN-2009`（`into` 不是 ACTIVE）
+- 说明：把源 code 的题目与沉淀改写到 `into`，源 code 置 `DISABLED` 但**不删行**（可回溯）；同 code 自合并应拒绝（否则等于无操作）。
+
+---
+
+## 5.11 端点总数
+
+认证 5 + 页面题目 12 + 求解追问 3 + 会话 3 + 沉淀 8 + 库与卡片 10 + 复习 5 + 公共库 3 + 其他 6 + 管理台 7 = **62 个端点**。
 
 ---
 
@@ -1397,7 +1480,8 @@ mock/
 | v1.22 | 2026-11-27 | 响应实测缺陷 D-3（`docs/agent-todos-021.md`）：**选择题「算对了但字母标错」无规则可拦**（`sediment 138`：结论 $M=b,m=c$ 正确、写「选 C」，而 C 是 $M=b,m=d$；当时四条闸门全 pass）。两处改动：① §3.7 `final_answer` 增**格式纪律**——选择题必须写成 `选 X：<该选项原文逐字抄写>`（非选择题不受限，前端按原样渲染不得解析）；② `gate_report.rule` 增**第七值 `answerOptionConsistency`**（可选；只读 `final_answer` 做逐字比对；未按格式书写时整条不出现并打计数日志；fail 属答案问题、落 `draft`）。**背景**：全库 93 条沉淀中选择题 13 道、答案含单一字母 9 条，用「结论子句 vs 选项原文」回扫只能高置信命中 4 条（约 44%），且历史 `final_answer` 里带选项原文的为 **0 条**——故必须先固定输出格式，规则才有覆盖面 | B、C 同步升 v1.22 |
 | v1.23 | 2026-11-27 | 收尾两件事合并一个版本（`docs/agent-todos-022.md` + `docs/vision-quality-001.md`）：① **`gate_report.rule` 增第八值 `noSolutionClaim`**——解答结论声称「无解/题面自相矛盾/不存在」时置 `fail`，语义是「需人工确认」；这类结论不可自证，命中即落 `draft`，与 `solvability`（题面条件是否足够）分开记。背景：`sediment 142`（question 1741）把一次代数化简错误（丢 `−y'` 项、`+2x²` 写成 `−2x²`）推成「无解」，而可解性复核因**输入里带着原解答**而复述了同一个错误方程，两方一致判错。② `question` 增两个**只读**字段 `split_confidence` / `split_bbox`（识图阶段的每题置信度与原图相对位置，`null` 表示未提供），供前端提示「识别可能有误」与框选初始化，**不参与任何自动判定**。背景：P1 一直返回这两个信号，后端解析了 confidence 却无字段可落、bbox 从未解析，等于把「模型自陈的不确定」丢掉了 | B、C 同步升 v1.23 |
 | v1.24 | 2026-11-28 | 校核 `backend-todos-023-impl-001/002/003` 与 `closeout-001-frontend-001/002` 五份交付后的**三处契约漂移**（实现已对、契约没跟）：① §5.2 `GET /api/questions` 的 `items[]` 示例补 `splitConfidence` / `splitBbox`（实现在 `PageService.listQuestions` 复用同一 `QuestionSummary`，v1.23 只写了页面响应那一处）；② §3.7 `quality.solvability` 形状补 `answer` 字段——A79 盲复核后会独立求解出一个答案摘要，前端只展示不解析；③ §5.5 `confirm` 说明由 v1.14 的「4 常驻 + 可选 `solvability`」更正为「4 常驻 + 4 可选」（`solvability` / `answerUniqueness` / `answerOptionConsistency` / `noSolutionClaim`），并明确「**全部出现且全部 `pass` 才算通过**、前端不得假定行数」 | B、C 同步升 v1.24 |
-| v1.25 | 2026-11-28 | **身份模型收缩**（`PRD-产品功能蓝图.md` v1.1 决议，蓝图见 `docs/refactor-blueprint-001.md` §3）：① 取消「未登录访客」，角色由三类改为两类——**注册用户**（`Bearer`）与**管理员**（`Bearer` + `role=ADMIN`，仅 `/api/admin/**`）；② 匿名可访问面收缩为 `/api/auth/*` 与 `/actuator/health`；③ `/api/public/**` 目标为「仅管理员可读」，在此之前**暂保留匿名只读**，实现收紧时以本行为准；④ §3.1 `app_user` 说明改为「只存两类账号、无 guest 行、无匿名写路径」。**本版不含**：`app_user.role` 字段、`/api/admin/**` 端点、公共库管理写端点、学科词表（`subject` 表）——分别落在 v1.26（对话式 + `question.short_answer`）、v1.27（卡片 `origin` + `/api/me/stats`）、v1.28（admin）、v1.29（学科词表），见蓝图 §3 的版本路线 | B、C 同步升 v1.25 |
+| v1.25 | 2026-11-28 | **身份模型收缩**（`PRD-产品功能蓝图.md` v1.1 决议，蓝图见 `docs/refactor-consolidated-001.md` §3）：① 取消「未登录访客」，角色由三类改为两类——**注册用户**（`Bearer`）与**管理员**（`Bearer` + `role=ADMIN`，仅 `/api/admin/**`）；② 匿名可访问面收缩为 `/api/auth/*` 与 `/actuator/health`；③ `/api/public/**` 目标为「仅管理员可读」，在此之前**暂保留匿名只读**，实现收紧时以本行为准；④ §3.1 `app_user` 说明改为「只存两类账号、无 guest 行、无匿名写路径」。**本版不含**：`app_user.role` 字段、`/api/admin/**` 端点、公共库管理写端点、学科词表（`subject` 表）——分别落在 v1.26（对话式 + `question.short_answer`）、v1.27（卡片 `origin` + `/api/me/stats`）、v1.28（admin）、v1.29（学科词表），见蓝图 §3 的版本路线 | B、C 同步升 v1.25 |
+| v1.26 | 2026-11-28 | **管理台骨架入契约，追认已落地实现**（核实 `docs/backend-refactor-consolidated-001-impl-001.md` 与 `docs/refactor-consolidated-impl-001/002/003.md` 四份交付，并自查代码/库/测试）：① 新增 **§3.20 `subject` 学科词表**（`code`/`label`/`origin`/`status`/`sortOrder`）——表数 19 → **20**；② §3.1 `app_user` 增 **`role varchar(16)` 默认 `USER`**，且**角色读库**（`JwtAuthenticationFilter` 按库内 `role` 生成 `ROLE_ADMIN`/`ROLE_USER`，改角色无需重签 token）；③ §4.1 新增三个枚举 `userRole`/`subjectOrigin`/`subjectStatus`，并注明 `subject` 取值自此以词表为准；④ **新增 §5.10 管理台 7 个端点**（`GET /api/admin/stats`、`GET /api/admin/public-questions`、`PATCH /api/admin/public-questions/{id}`、`GET /api/admin/subjects` 与 `activate`/`disable`/`merge`），含 DTO 逐字形状与「成本必须与 `costNote` 同屏」纪律；端点总数 55 → **62**（原 §5.10 合计改为 §5.11）；⑤ **§5.8 公共库三个端点鉴权由「公开」改为 ADMIN**（A108 已实现：匿名 401、普通用户 403 `GLEAN-1006`）——铁律 6 同步改为「已收紧」；⑥ §5.1 `GET /api/auth/me` 响应增 **`role`**（⚠️ **实现尚未返回该字段**，`MeResponse.java` 只有 id/username/displayName/profile/profileCompleted/createdAt，已作为 A113 派发；前端暂时只能靠探测 `/api/admin/stats` 的 403 判定）。**本版不含**：CSV 导入三端点与两张审计表（`A110–A112`，迁移从 V14 起）；`page.source=TEXT`、文本建页入参、`question.short_answer`（对话式，落 v1.27）；`card.origin`、`GET /api/me/stats`（v1.28）；学科自动识别接线与 `GET /api/meta/subjects`、`PATCH /api/questions/{id}/subject`（v1.29） | B、C 同步升 v1.26 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

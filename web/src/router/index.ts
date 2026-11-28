@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useAdminStore } from '@/stores/admin'
 import { setAuthLostHandler } from '@/api/session-events'
 import { storage } from '@/utils/storage'
 import { COPY } from '@/utils/copy'
@@ -11,6 +12,8 @@ declare module 'vue-router' {
     public?: boolean
     /** 需要轻画像（可跳过）：profileCompleted=false 时打开抽屉而不跳转（frontend-guide §4） */
     needsProfile?: boolean
+    /** 管理台（B76）：非管理员一律打回主站 */
+    requiresAdmin?: boolean
     title?: string
   }
 }
@@ -120,6 +123,26 @@ const routes: RouteRecordRaw[] = [
     ],
   },
   {
+    path: '/admin',
+    component: () => import('@/layouts/AdminLayout.vue'),
+    redirect: '/admin/dashboard',
+    meta: { requiresAdmin: true },
+    children: [
+      {
+        path: 'dashboard',
+        name: 'admin-dashboard',
+        component: () => import('@/views/admin/AdminDashboardView.vue'),
+        meta: { requiresAdmin: true, title: COPY.titles.adminDashboard },
+      },
+      {
+        path: 'public-questions',
+        name: 'admin-public-questions',
+        component: () => import('@/views/admin/AdminPublicQuestionsView.vue'),
+        meta: { requiresAdmin: true, title: COPY.admin.publicTitle },
+      },
+    ],
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/views/NotFoundView.vue'),
@@ -132,6 +155,17 @@ const router = createRouter({
   routes,
   scrollBehavior: () => ({ top: 0 }),
 })
+
+/**
+ * 管理台能力探测（B76）。
+ *
+ * 为什么不直接读 `me.role`：`app_user.role` 要到 api-spec v1.28 才落，当前后端不返回该字段。
+ * 所以优先用 `me.role === 'ADMIN'`，缺省时用一次 `/api/admin/stats` 探测（403 = 非管理员）。
+ * 结果按会话缓存（`stores/admin.ts`），不会每次导航都打一次。
+ */
+function validateAdminAccess(): Promise<string> {
+  return useAdminStore().ensure()
+}
 
 /**
  * 守卫三条（frontend-guide §4）：无 token → /login?redirect=…；me 为空先取一次；
@@ -151,6 +185,11 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.needsProfile && auth.me && !auth.me.profileCompleted && !storage.isProfileHintDismissed()) {
     auth.openProfileDrawer()
+  }
+  // 管理台（B76）：能力探测一次；非管理员打回主站，不弹红错（403 是预期分支）
+  if (to.matched.some((record) => record.meta.requiresAdmin)) {
+    const capability = await validateAdminAccess()
+    if (capability !== 'admin') return { path: '/workbench' }
   }
   return true
 })
