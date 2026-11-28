@@ -8,6 +8,9 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.glean.domain.dto.SubjectOptionResponse;
+import com.glean.service.SubjectOptionService;
+
 /**
  * 枚举自检端点（api-spec §5.9 GET /api/meta/enums，公开）。
  *
@@ -21,6 +24,12 @@ public class MetaController {
     private static final Map<String, List<String>> ENUMS = new LinkedHashMap<>();
 
     private static final Map<String, Map<String, String>> LABELS = new LinkedHashMap<>();
+
+    private final SubjectOptionService subjectOptionService;
+
+    public MetaController(SubjectOptionService subjectOptionService) {
+        this.subjectOptionService = subjectOptionService;
+    }
 
     static {
         ENUMS.put("subject", List.of("MATH", "NETWORK"));
@@ -55,5 +64,14 @@ public class MetaController {
         Map<String, Object> body = new LinkedHashMap<>(ENUMS);
         body.put("labels", LABELS);
         return body;
+    }
+
+    /**
+     * A122（api-spec v1.29 §5.9）：学科词表下拉。**普通用户端点**（不要挂 `/api/admin/**`），
+     * 只返回 `ACTIVE`、按 `sortOrder` 升序。
+     */
+    @GetMapping("/subjects")
+    public java.util.List<SubjectOptionResponse> subjects() {
+        return subjectOptionService.activeSubjects();
     }
 }

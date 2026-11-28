@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { createPage } from '@/api/pages'
 import { ApiError, newIdempotencyKey } from '@/api/request'
-import type { CreatePageResult, PageSource, Subject, UploadStage } from '@/api/types'
+import type { CreatePageResult, PageSource, UploadStage } from '@/api/types'
 import { COPY } from '@/utils/copy'
 import { prepareImage, type PreparedImage } from '@/utils/image'
 
@@ -19,7 +19,8 @@ export const useUploadStore = defineStore('upload', () => {
   const stage = ref<UploadStage>('idle')
   const percent = ref(0)
   const indeterminate = ref(false)
-  const subject = ref<Subject>('MATH')
+  // 学科码来自运行时词表（api-spec v1.29 §5.9），默认 MATH，组件挂载后会按词表首项校正
+  const subject = ref<string>('MATH')
   const hint = ref('')
   const source = ref<PageSource>('UPLOAD')
   const file = ref<File | null>(null)
@@ -163,6 +164,56 @@ export const useUploadStore = defineStore('upload', () => {
     }
   }
 
+  /**
+   * 纯文本建页（api-spec v1.29 §5.2 `text` 形态，B84）。
+   * 没有本地压缩阶段，所以直接从「上传」段开始；后续 pageId 流程与图片完全一致。
+   */
+  async function startText(nextText: string): Promise<void> {
+    clearParseTimer()
+    page.value = null
+    error.value = null
+    file.value = null
+    prepared.value = null
+    source.value = 'PASTE'
+    stage.value = 'uploading'
+    percent.value = 40
+    indeterminate.value = true
+
+    try {
+      parseTimer = window.setTimeout(() => {
+        if (stage.value === 'uploading') {
+          stage.value = 'parsing'
+          percent.value = 70
+        }
+      }, 300)
+
+      const result = await createPage(
+        {
+          text: nextText,
+          subject: subject.value,
+          hint: hint.value.trim() || undefined,
+        },
+        newIdempotencyKey(),
+      )
+
+      clearParseTimer()
+      indeterminate.value = false
+      page.value = result
+      percent.value = 100
+      stage.value = 'ready'
+    } catch (cause) {
+      clearParseTimer()
+      indeterminate.value = false
+      percent.value = 0
+      stage.value = 'idle'
+      error.value = toUploadError(cause)
+      if (error.value.code === 'GLEAN-9004') {
+        const raw = error.value.details?.retryAfter
+        startRateCountdown(typeof raw === 'number' && raw > 0 ? raw : 5)
+      }
+    }
+  }
+
   /** 失败重试：同文件同 key，服务端 30 分钟内会返回首次结果（replayed=true） */
   async function retry(): Promise<void> {
     if (!file.value) return
@@ -194,6 +245,7 @@ export const useUploadStore = defineStore('upload', () => {
     stepLabel,
     reset,
     start,
+    startText,
     retry,
     applyPage,
   }

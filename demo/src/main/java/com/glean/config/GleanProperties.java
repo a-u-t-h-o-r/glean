@@ -3,6 +3,7 @@ package com.glean.config;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -54,6 +55,21 @@ public class GleanProperties {
         private DeepSeek deepseek = new DeepSeek();
         private Bailian bailian = new Bailian();
         private MethodInjection methodInjection = new MethodInjection();
+        /**
+         * A123：学科关键词表（学科 code → 关键词列表），键必须存在于学科词表且 ACTIVE 才会写入题目。
+         * 走配置而非硬编码（agent-todos-026 A123 要求）。
+         */
+        private Map<String, List<String>> subjectKeywords = defaultSubjectKeywords();
+
+        private static Map<String, List<String>> defaultSubjectKeywords() {
+            Map<String, List<String>> keywords = new LinkedHashMap<>();
+            keywords.put("MATH", List.of("极限", "导数", "微分", "积分", "矩阵", "行列式", "秩", "概率", "期望",
+                    "方差", "函数", "方程", "不等式", "向量", "数列", "洛必达", "中值定理", "泰勒", "级数",
+                    "排列组合", "重积分", "级数收敛"));
+            keywords.put("NETWORK", List.of("TCP", "UDP", "IP", "子网", "掩码", "交换机", "路由器", "路由表", "以太网",
+                    "三次握手", "四次挥手", "滑动窗口", "拥塞", "DNS", "HTTP", "OSPF", "VLAN", "CSMA"));
+            return keywords;
+        }
     }
 
     /** A61：方法层注入的 A/B 对照开关（默认关闭，关闭时行为与未接线时逐字一致）。 */

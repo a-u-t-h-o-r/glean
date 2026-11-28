@@ -39,6 +39,8 @@ import com.glean.domain.dto.PagedResult;
 import com.glean.domain.dto.PageResponse;
 import com.glean.domain.dto.QuestionResponse;
 import com.glean.domain.dto.QuestionSessionSummary;
+import com.glean.domain.dto.QuestionSubjectRequest;
+import com.glean.domain.dto.QuestionSubjectResponse;
 import com.glean.domain.dto.QuestionSummary;
 import com.glean.domain.dto.ReparseRequest;
 import com.glean.domain.dto.RetryRequest;
@@ -51,10 +53,12 @@ import com.glean.domain.entity.IdempotencyRecord;
 import com.glean.domain.entity.Page;
 import com.glean.domain.entity.Question;
 import com.glean.domain.entity.Session;
+import com.glean.domain.entity.Subject;
 import com.glean.mapper.IdempotencyRecordMapper;
 import com.glean.mapper.PageMapper;
 import com.glean.mapper.QuestionMapper;
 import com.glean.mapper.SessionMapper;
+import com.glean.mapper.SubjectMapper;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -83,6 +87,13 @@ public class PageService {
     /** A85：低于该置信度算「识别可能有误」，只计数、不参与判定。 */
     private static final BigDecimal LOW_CONFIDENCE = new BigDecimal("0.60");
 
+    /** A118：纯文本建页的正文上限（api-spec v1.29 §5.2 写死 4000 字）。 */
+    private static final int MAX_TEXT_CHARS = 4000;
+    /** A118：行首编号（阿拉伯数字或中文数字）。 */
+    private static final Pattern TEXT_NUMBERING =
+            Pattern.compile("^\\s*(?:(\\d{1,2})[.、)）]|([一二三四五六七八九十]+)[、.])");
+    private static final String CHINESE_ORDINALS = "一二三四五六七八九十";
+
 
     private static final String ENDPOINT_CREATE_PAGE = "POST /api/pages";
 
@@ -95,10 +106,15 @@ public class PageService {
     private final RateLimiter rateLimiter;
     private final GleanProperties props;
     private final ObjectMapper objectMapper;
+    /** A122：学科词表（`GET /api/meta/subjects` 与 `PATCH /api/questions/{id}/subject` 共用校验）。 */
+    private final SubjectMapper subjectMapper;
+    /** A123：按题面关键词推断学科，未命中或多命中一律保持原值。 */
+    private final SubjectResolver subjectResolver;
 
     public PageService(PageMapper pageMapper, QuestionMapper questionMapper, SessionMapper sessionMapper,
             IdempotencyRecordMapper idempotencyMapper, SplitOrchestrator splitOrchestrator, UploadStorage storage,
-            RateLimiter rateLimiter, GleanProperties props, ObjectMapper objectMapper) {
+            RateLimiter rateLimiter, GleanProperties props, ObjectMapper objectMapper, SubjectMapper subjectMapper,
+            SubjectResolver subjectResolver) {
         this.pageMapper = pageMapper;
         this.questionMapper = questionMapper;
         this.sessionMapper = sessionMapper;
@@ -108,13 +124,15 @@ public class PageService {
         this.rateLimiter = rateLimiter;
         this.props = props;
         this.objectMapper = objectMapper;
+        this.subjectMapper = subjectMapper;
+        this.subjectResolver = subjectResolver;
     }
 
     // ------------------------------------------------------------------ 建页
 
     @Transactional
-    public CreatePageResponse createPage(Long userId, MultipartFile file, String source, String subject, String hint,
-            String idempotencyKey) {
+    public CreatePageResponse createPage(Long userId, MultipartFile file, String text, String source, String subject,
+            String hint, String idempotencyKey) {
         if (source == null || source.isBlank()) {
             throw validation("source", "source 不能为空");
         }
@@ -123,6 +141,28 @@ public class PageService {
         }
         if (subject != null && !subject.isBlank() && !"MATH".equals(subject) && !"NETWORK".equals(subject)) {
             throw validation("subject", "subject 只能是 MATH 或 NETWORK");
+        }
+        // v1.29 §5.2：file 与 text 二选一，违反按 GLEAN-2009 处理并给出可操作文案。
+        boolean hasFile = file != null && !file.isEmpty();
+        boolean hasText = text != null && !text.isBlank();
+        if (hasFile && hasText) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "file 与 text 只能二选一：图片建页不要再传 text，文本建页不要传 file"));
+        }
+        if (!hasFile && !hasText) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "file 与 text 必须二选一：请上传一张试卷图片，或粘贴一段题面文本"));
+        }
+        String trimmedText = hasText ? text.trim() : null;
+        if (hasText) {
+            if (trimmedText.length() > MAX_TEXT_CHARS) {
+                throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                        Map.of("reason", "text 超过 " + MAX_TEXT_CHARS + " 字（当前 " + trimmedText.length() + " 字）"));
+            }
+            if (!"PASTE".equals(source)) {
+                throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                        Map.of("reason", "纯文本建页 source 必须为 PASTE（当前 " + source + "）"));
+            }
         }
         // 契约 v1.5：Idempotency-Key 为必带请求头（api-spec §2.6 / §5.2），缺键或空串按参数校验失败处理。
         // 故意不在 Controller 用 required = true —— 那样只能给出笼统的 9001，这里要带 details.fields。
@@ -141,6 +181,10 @@ public class PageService {
         CreatePageResponse replayed = replayIfPresent(userId, key);
         if (replayed != null) {
             return replayed;
+        }
+
+        if (hasText) {
+            return createTextPage(userId, trimmedText, source, subject, key);
         }
 
         byte[] raw;
@@ -175,7 +219,7 @@ public class PageService {
         page.setImagePath(imagePath);
         pageMapper.updateById(page);
 
-        List<Question> questions = insertQuestions(page, plan.questions);
+        List<Question> questions = insertQuestions(page, plan.questions, "AUTO_SPLIT");
         page.setQuestionCount(questions.size());
         pageMapper.updateById(page);
         logSplitQuality(page, questions);
@@ -183,6 +227,133 @@ public class PageService {
         CreatePageResponse response = toCreateResponse(page, questions, false);
         rememberIdempotency(userId, key, response);
         return response;
+    }
+
+    /**
+     * 纯文本建页（api-spec v1.29 §5.2）：不走识图模型，按「空行分块 + 行首编号」确定性切题。
+     * 页不落图：image_path / image_width / image_height / image_bytes 保持 NULL（V15 已放宽约束）。
+     */
+    private CreatePageResponse createTextPage(Long userId, String text, String source, String subject, String key) {
+        List<QueryPlan> plans = splitTextToPlans(text, subject);
+        SplitPlan plan = plans.isEmpty()
+                ? new SplitPlan("needs_review", NOTE_NOT_RECOGNIZED, List.of())
+                : new SplitPlan("parsed", null, plans);
+
+        Page page = new Page();
+        page.setUserId(userId);
+        page.setStatus(plan.status);
+        page.setSource(source);
+        page.setQuestionCount(0);
+        page.setDetectNote(plan.detectNote);
+        pageMapper.insert(page);
+
+        List<Question> questions = insertQuestions(page, plan.questions, "MANUAL_SPLIT");
+        page.setQuestionCount(questions.size());
+        pageMapper.updateById(page);
+        logSplitQuality(page, questions);
+        log.info("text page created: pageId={}, chars={}, questions={}", page.getId(), text.length(), questions.size());
+
+        CreatePageResponse response = toCreateResponse(page, questions, false);
+        rememberIdempotency(userId, key, response);
+        return response;
+    }
+
+    /**
+     * 把粘贴文本切成题：先按空行分块；若某块内部还有行首编号（{@code 1.} {@code 2、} {@code (3)} {@code 一、}）
+     * 且编号从 1 起连续，则按编号再切一层。切不动就整段作为一道题 —— 有内容就必须能解题，不因格式判失败。
+     */
+    private List<QueryPlan> splitTextToPlans(String text, String subject) {
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        List<QueryPlan> plans = new ArrayList<>();
+        for (String block : normalized.split("\n\\s*\n+")) {
+            String trimmed = block.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            List<String> pieces = splitByNumbering(trimmed);
+            for (String piece : pieces) {
+                String stem = piece.trim();
+                if (!stem.isEmpty()) {
+                    plans.add(new QueryPlan(resolveTextSubject(subject, stem), stem));
+                }
+            }
+        }
+        return plans;
+    }
+
+    /** 行首编号切分：编号必须在 1..n 连续出现（否则整块不切，避免把「1. 已知…」当成独立一题）。 */
+    private List<String> splitByNumbering(String block) {
+        String[] lines = block.split("\n");
+        List<Integer> starts = new ArrayList<>();
+        List<Integer> numbers = new ArrayList<>();
+        for (int i = 0; i < lines.length; i++) {
+            Matcher matcher = TEXT_NUMBERING.matcher(lines[i]);
+            if (!matcher.find()) {
+                continue;
+            }
+            int number = textNumber(matcher.group(1), matcher.group(2));
+            if (number < 0) {
+                continue;
+            }
+            if (numbers.isEmpty()) {
+                if (number == 1) {
+                    numbers.add(number);
+                    starts.add(i);
+                }
+                continue;
+            }
+            if (number == numbers.get(numbers.size() - 1) + 1) {
+                numbers.add(number);
+                starts.add(i);
+            } else {
+                return List.of(block);
+            }
+        }
+        if (numbers.size() < 2) {
+            return List.of(block);
+        }
+        List<String> pieces = new ArrayList<>();
+        for (int i = 0; i < starts.size(); i++) {
+            int from = starts.get(i);
+            int to = i + 1 < starts.size() ? starts.get(i + 1) : lines.length;
+            pieces.add(String.join("\n", List.of(lines).subList(from, to)));
+        }
+        // 编号块之前的前言（如试卷标题）并进第一题，避免丢内容。
+        if (starts.get(0) > 0) {
+            String preface = String.join("\n", List.of(lines).subList(0, starts.get(0))).trim();
+            if (!preface.isEmpty()) {
+                pieces.set(0, preface + "\n" + pieces.get(0));
+            }
+        }
+        return pieces;
+    }
+
+    private int textNumber(String arabic, String chinese) {
+        if (arabic != null) {
+            try {
+                return Integer.parseInt(arabic);
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }
+        if (chinese != null) {
+            int index = CHINESE_ORDINALS.indexOf(chinese);
+            return index < 0 ? -1 : index + 1;
+        }
+        return -1;
+    }
+
+    /** 文本建页的学科：用户显式给了就用它，否则中文关键词粗判，判不出落 MATH（不调模型）。 */
+    private String resolveTextSubject(String subjectHint, String stem) {
+        if (subjectHint != null && !subjectHint.isBlank()) {
+            return subjectHint;
+        }
+        if (stem.contains("TCP") || stem.contains("UDP") || stem.contains("IP 地址") || stem.contains("子网")
+                || stem.contains("交换机") || stem.contains("路由器") || stem.contains("拥塞") || stem.contains("三次握手")
+                || stem.contains("计算机网络") || stem.contains("以太网") || stem.contains("协议")) {
+            return "NETWORK";
+        }
+        return "MATH";
     }
 
     /** 幂等重放：同 key 同用户且 ≤30 分钟返回首次结果（replayed=true）；>30 分钟视为新请求。 */
@@ -520,6 +691,41 @@ public class PageService {
         return toQuestionResponse(loadOwnedQuestion(userId, questionId));
     }
 
+    /**
+     * A122（api-spec v1.29 §5.2）：用户手改学科。只改 {@code question.subject}，**不重算已完成的解答**；
+     * 同值重复提交返回 200（幂等）。词条不存在或非 ACTIVE → `GLEAN-2009` + `details.reason`。
+     */
+    @Transactional
+    public QuestionSubjectResponse updateSubject(Long userId, Long questionId, QuestionSubjectRequest request) {
+        if (request == null || request.subject() == null || request.subject().isBlank()) {
+            throw validation("subject", "subject 必填");
+        }
+        if (!rateLimiter.tryAcquire("question-subject:" + userId, 30, Duration.ofMinutes(1))) {
+            throw new GleanException(ErrorCode.RATE_LIMITED,
+                    Map.of("retryAfter", rateLimiter.retryAfterSeconds("question-subject:" + userId,
+                            Duration.ofMinutes(1))));
+        }
+        String code = request.subject().trim();
+        Subject subject = subjectMapper.selectById(code);
+        if (subject == null) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "学科 " + code + " 不在学科词表内，请先从 GET /api/meta/subjects 取可用学科"));
+        }
+        if (!"ACTIVE".equals(subject.getStatus())) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "学科 " + code + " 当前状态为 " + subject.getStatus() + "，仅可改为 ACTIVE 学科"));
+        }
+        Question question = loadOwnedQuestion(userId, questionId);
+        if (!code.equals(question.getSubject())) {
+            Question patch = new Question();
+            patch.setId(question.getId());
+            patch.setSubject(code);
+            questionMapper.updateById(patch);
+            question.setSubject(code);
+        }
+        return new QuestionSubjectResponse(question.getId(), question.getSubject(), OffsetDateTime.now());
+    }
+
     /** 供 SolveService 复用：取本人题目。 */
     @Transactional(readOnly = true)
     public Question loadOwnedQuestion(Long userId, Long questionId) {
@@ -726,20 +932,22 @@ public class PageService {
                 .orderByAsc(Question::getOrderIndex));
     }
 
-    private List<Question> insertQuestions(Page page, List<QueryPlan> plans) {
+    private List<Question> insertQuestions(Page page, List<QueryPlan> plans, String createSource) {
         List<Question> inserted = new ArrayList<>();
         for (int i = 0; i < plans.size(); i++) {
             Question question = new Question();
             question.setPageId(page.getId());
             question.setUserId(page.getUserId());
             question.setOrderIndex(i);
-            question.setSubject(plans.get(i).subject);
+            // A123：关键词唯一命中且该学科 ACTIVE 才改写；未命中/多命中保持原值（plan.subject）。
+            String resolvedSubject = subjectResolver.resolve(plans.get(i).stemMd);
+            question.setSubject(resolvedSubject == null ? plans.get(i).subject : resolvedSubject);
             question.setStemMd(plans.get(i).stemMd);
             question.setStemBlocks(EMPTY_BLOCKS);
             question.setSplitConfidence(SplitQuality.scaleConfidence(plans.get(i).confidence()));
             question.setSplitBbox(bboxJson(plans.get(i)));
             question.setSolveState("pending");
-            question.setCreateSource("AUTO_SPLIT");
+            question.setCreateSource(createSource);
             questionMapper.insert(question);
             inserted.add(question);
         }
@@ -905,6 +1113,7 @@ public class PageService {
                 question.getSubject(), question.getStemMd(), jsonOrEmpty(question.getStemBlocks()),
                 question.getSolveState(), question.getErrorMessage(), question.getCreateSource(),
                 jsonOrEmpty(question.getMergedFrom()),
-                latest == null ? null : latest.getId(), null, question.getCreatedAt());
+                latest == null ? null : latest.getId(), null, question.getCreatedAt(),
+                question.getShortAnswer());
     }
 }

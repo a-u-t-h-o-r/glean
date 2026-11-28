@@ -18,5 +18,7 @@ public record QuestionResponse(
         JsonNode mergedFrom,
         Long latestSessionId,
         Long sedimentId,
-        OffsetDateTime createdAt) {
+        OffsetDateTime createdAt,
+        /** A119（api-spec v1.29 §3.4）：解答短答，抽不出即 null；前端不得自行截断正文。 */
+        String shortAnswer) {
 }

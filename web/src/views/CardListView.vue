@@ -17,6 +17,18 @@ const error = ref<ApiError | null>(null)
 
 const hasItems = computed(() => items.value.length > 0)
 
+/** card.origin（v1.29 §4.1）：缺省按「手动创建」兜底，老数据不报错 */
+function originLabelOf(origin: CardSummary['origin']): string {
+  switch (origin) {
+    case 'SEDIMENT':
+      return COPY.cards.originSediment
+    case 'SUGGEST':
+      return COPY.cards.originSuggest
+    default:
+      return COPY.cards.originManual
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
@@ -70,6 +82,9 @@ onMounted(() => {
           <button type="button" class="card-item__main" @click="openCard(item.id)">
             <span class="card-item__title">{{ item.title }}</span>
             <span class="card-item__meta">
+              <el-tag size="small" type="info" effect="plain" class="card-item__origin">
+                {{ originLabelOf(item.origin) }}
+              </el-tag>
               {{ item.sedimentCount }} {{ COPY.cards.countSuffix }}
               <span class="card-item__date">{{ item.updatedAt.slice(0, 10) }}</span>
             </span>

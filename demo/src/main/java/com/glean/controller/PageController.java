@@ -36,12 +36,13 @@ public class PageController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CreatePageResponse create(
-            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "text", required = false) String text,
             @RequestParam("source") String source,
             @RequestParam(value = "subject", required = false) String subject,
             @RequestParam(value = "hint", required = false) String hint,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
-        return pageService.createPage(CurrentUser.id(), file, source, subject, hint, idempotencyKey);
+        return pageService.createPage(CurrentUser.id(), file, text, source, subject, hint, idempotencyKey);
     }
 
     @GetMapping("/{pageId}")

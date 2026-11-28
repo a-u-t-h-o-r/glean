@@ -1,24 +1,46 @@
 import { apiFetch } from './request'
-import type { CreatePageResult, PageDetail, PageQuestion, PageSource, Subject } from './types'
+import type { CreatePageResult, PageDetail, PageQuestion, PageSource } from './types'
 
-export interface CreatePageInput {
+export interface CreatePageImageInput {
   file: Blob
   filename: string
   source: PageSource
-  subject: Subject
+  /** 学科码来自 `GET /api/meta/subjects`（v1.29 运行时词表），不是写死的枚举 */
+  subject?: string
   hint?: string
+}
+
+/** v1.29：纯文本建页（`text` 与 `file` 二选一，无图时 `source` 必须是 `PASTE`） */
+export interface CreatePageTextInput {
+  text: string
+  subject?: string
+  hint?: string
+}
+
+export type CreatePageInput = CreatePageImageInput | CreatePageTextInput
+
+function isTextInput(input: CreatePageInput): input is CreatePageTextInput {
+  return 'text' in input
 }
 
 /**
  * POST /api/pages
  * 201 是唯一正常结果；2003/2005/模型拆题失败都是 201 软降级（api-spec §5.2 v1.1），
  * 所以这里不做 201/422 二选一，调用方只看 page.status。
+ *
+ * v1.29 起支持纯文本：`text` 与 `file` 二选一，前端**不允许**两者同时传（契约 §5.2 `GLEAN-2009`），
+ * 所以这里用两个入参形态把它们在类型层就分开，调用方不可能传错。
  */
 export function createPage(input: CreatePageInput, idempotencyKey: string): Promise<CreatePageResult> {
   const form = new FormData()
-  form.append('file', input.file, input.filename)
-  form.append('source', input.source)
-  form.append('subject', input.subject)
+  if (isTextInput(input)) {
+    form.append('text', input.text)
+    form.append('source', 'PASTE')
+  } else {
+    form.append('file', input.file, input.filename)
+    form.append('source', input.source)
+  }
+  if (input.subject) form.append('subject', input.subject)
   if (input.hint) form.append('hint', input.hint)
   return apiFetch<CreatePageResult>('/pages', {
     method: 'POST',

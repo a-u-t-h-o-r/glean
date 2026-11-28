@@ -135,16 +135,15 @@ export function patchAdminPublicQuestion(
  *  - `rollback` 只对 `applied` 生效，超过 24 小时需 `force=true`；
  *    `partial=true` 表示期间有沉淀引用过这些题，此时是**停用**而不是物理删除。
  */
+/**
+ * 预检汇总（api-spec v1.27 §5.10）：**五个键都是必填 number**，语义固定。
+ * `conflict` 与 `error` 都属于「不能执行」的行，调用方用 `error + conflict` 判断。
+ */
 export interface AdminImportSummary {
   new: number
   update: number
-  /**
-   * 契约（api-spec §5.10 示例）写的是 `skip`，但后端当前返回的是 `unchanged` + `conflict`
-   * （`error` 是否已含 conflict 亦不一致）——先按「都可选」读取，见 CONTRACT-ISSUE ci-import-summary-keys。
-   */
-  skip?: number
-  unchanged?: number
-  conflict?: number
+  unchanged: number
+  conflict: number
   error: number
 }
 

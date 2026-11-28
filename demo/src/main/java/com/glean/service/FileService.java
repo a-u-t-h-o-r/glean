@@ -43,6 +43,11 @@ public class FileService {
             if (!page.getUserId().equals(userId)) {
                 throw GleanException.forbidden();
             }
+            // v1.29：文本建页（source=PASTE、无配图）的页没有原图 —— 与「原图已过期」同一处置：
+            // GLEAN-2001 + details.expired=true，前端按「无图可给」渲染，不会当成越权或不存在。
+            if (page.getImagePath() == null || page.getImagePath().isBlank()) {
+                throw new GleanException(ErrorCode.IMAGE_FORMAT_UNSUPPORTED, Map.of("expired", true));
+            }
             return payload(storage.read(page.getImagePath()));
         }
         if ("crop".equals(kind)) {

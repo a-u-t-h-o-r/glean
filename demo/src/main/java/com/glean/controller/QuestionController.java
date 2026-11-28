@@ -2,6 +2,7 @@ package com.glean.controller;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,6 +24,8 @@ import com.glean.domain.dto.SplitRequest;
 import com.glean.domain.dto.SplitResponse;
 import com.glean.domain.dto.CropResponse;
 import com.glean.domain.dto.QuestionResponse;
+import com.glean.domain.dto.QuestionSubjectRequest;
+import com.glean.domain.dto.QuestionSubjectResponse;
 import com.glean.domain.dto.SolveRequest;
 import com.glean.service.PageService;
 import com.glean.service.SolveService;
@@ -82,6 +85,13 @@ public class QuestionController {
     @GetMapping("/{questionId}")
     public QuestionResponse get(@PathVariable Long questionId) {
         return pageService.getQuestion(CurrentUser.id(), questionId);
+    }
+
+    /** A122（api-spec v1.29 §5.2）：用户手改学科；幂等，不重算已完成的解答。 */
+    @PatchMapping("/{questionId}/subject")
+    public QuestionSubjectResponse updateSubject(@PathVariable Long questionId,
+            @RequestBody QuestionSubjectRequest request) {
+        return pageService.updateSubject(CurrentUser.id(), questionId, request);
     }
 
     @PostMapping("/{questionId}/crop")

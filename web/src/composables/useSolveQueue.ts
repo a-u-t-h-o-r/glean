@@ -3,7 +3,7 @@ import { retryQuestion, streamSolve } from '@/api/questions'
 import { pollJob } from '@/api/jobs'
 import { ApiError } from '@/api/request'
 import { COPY } from '@/utils/copy'
-import type { PageQuestion, SolveStage, Subject } from '@/api/types'
+import type { PageQuestion, SolveStage, SubjectCode } from '@/api/types'
 
 /** api-spec §9 / frontend-guide §9 的队列状态机 */
 export type QueuePhase = 'idle' | 'running' | 'paused' | 'done'
@@ -19,7 +19,7 @@ export type QuestionQueueState =
 export interface QueueItem {
   questionId: number
   orderIndex: number
-  subject: Subject
+  subject: SubjectCode
   stemMd: string
   state: QuestionQueueState
   stage: SolveStage | null

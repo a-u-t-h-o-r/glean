@@ -1,8 +1,9 @@
 import { apiFetch } from './request'
-import type { Paged, PublicKnowledgePointDetail, PublicKnowledgePointSummary, PublicQuestion, Subject } from './types'
+import type { Paged, PublicKnowledgePointDetail, PublicKnowledgePointSummary, PublicQuestion } from './types'
 
 export interface ListPublicKnowledgePointsQuery {
-  subject?: Subject
+  /** 学科码来自运行时词表（v1.29 §5.9） */
+  subject?: string
   level?: number
   parentId?: number
   page?: number

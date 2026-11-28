@@ -36,6 +36,13 @@ public class Question {
     /** pending | running | done | skipped | failed | invalid */
     private String solveState;
 
+    /**
+     * v1.29：短答（≤200 字），供卡片/复习正面展示。
+     * 只在 solveState=done 且拿到 final_answer 时由服务端从 final_answer 抽取首句写入；
+     * 抽不出（空/超长/无法截取）即 null —— 不猜、不额外调模型。
+     */
+    private String shortAnswer;
+
     /** 识图阶段自评置信度（0~1，两位小数），null = 未提供；只读、不参与判定（api-spec v1.23） */
     private BigDecimal splitConfidence;
 

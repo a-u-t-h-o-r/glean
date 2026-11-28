@@ -96,6 +96,10 @@ public class PublicImportService {
             }
         }
 
+        // A117：同一份 CSV 反复预检时，旧的 validated 批次被本次覆盖（否则每点一次预览就多一条草稿批次）。
+        // applied / rolled_back 是历史证据，一律不删。
+        supersedeValidated(sha);
+
         long batchId = insertBatch(filename, sha, plan.size(), insert, update, skip, error + conflict, userId);
         insertRows(batchId, plan);
         return new PublicImportResponse(batchId, filename, sha, plan.size(),
@@ -581,6 +585,33 @@ public class PublicImportService {
                         + "ORDER BY id DESC LIMIT 1",
                 sha);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
+     * A117：同一份内容（sha256）反复预检时，旧的 `validated` 批次被本次覆盖——
+     * 否则用户在导入页每点一次「预检」就留一条草稿批次，垃圾桶会一直长。
+     *
+     * <p>`applied`（已生效）与 `rolled_back`（已回滚的历史）一律保留，作为可追溯证据。</p>
+     */
+    private void supersedeValidated(String sha) {
+        List<Map<String, Object>> batches = jdbc.queryForList(
+                "SELECT id, status FROM public_import_batch WHERE sha256 = ? ORDER BY id", sha);
+        for (Map<String, Object> batch : batches) {
+            if (!isSupersedable((String) batch.get("status"))) {
+                continue;
+            }
+            long batchId = ((Number) batch.get("id")).longValue();
+            jdbc.update("DELETE FROM public_import_row WHERE batch_id = ?", batchId);
+            jdbc.update("DELETE FROM public_import_batch WHERE id = ?", batchId);
+        }
+    }
+
+    /**
+     * A117 的唯一判定点：只有 `validated`（预检草稿）可被同内容的新预检覆盖。
+     * `applied`（已生效）与 `rolled_back`（已回滚）是历史证据，`failed` 留作排查依据，一律不删。
+     */
+    public static boolean isSupersedable(String status) {
+        return "validated".equals(status);
     }
 
     private PublicImportResponse batchView(long batchId, boolean reused) {

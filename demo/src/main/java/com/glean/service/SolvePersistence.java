@@ -97,12 +97,16 @@ public class SolvePersistence {
 
     /** 流正常结束：message done + question done。 */
     @Transactional
-    public void finishSuccess(Question question, Message message) {
+    public void finishSuccess(Question question, Message message, String shortAnswer) {
         message.setStatus("done");
         messageMapper.updateById(message);
 
         question.setSolveState("done");
         question.setErrorMessage(null);
+        // A119：只有本回流式解答成功产出的短答才写；抽不出（null）就保持 null，不回填历史题。
+        if (shortAnswer != null && !shortAnswer.isBlank()) {
+            question.setShortAnswer(shortAnswer);
+        }
         questionMapper.updateById(question);
 
         Session session = new Session();

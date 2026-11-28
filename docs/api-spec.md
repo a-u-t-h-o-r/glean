@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.29**（2026-11-28）
+> 版本：**v1.30**（2026-11-28）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -324,7 +324,7 @@
 | `user_id` `userId` | bigint FK | ✓ | |
 | `title` `title` | varchar(120) | ✓ | |
 | `knowledge_point_id` `knowledgePointId` | bigint NULL | | 可为「未挂载」 |
-| `origin` `origin` | varchar(16) | ✓ | **v1.29 新增**：`MANUAL` \| `SEDIMENT` \| `SUGGEST`；由**服务端**按创建路径写入，缺省 `MANUAL`；前端只读 |
+| `origin` `origin` | varchar(16) | ✓ | **v1.29 新增**：`MANUAL` \| `SEDIMENT` \| `SUGGEST`；由**服务端**按创建路径写入，缺省 `MANUAL`；前端只读。**v1.30 澄清**：`SUGGEST` 的判定依据是「推荐→建卡」的**内存指纹**（30 分钟窗口、命中即消费、进程重启即失效），重启后同一次推荐建卡会降级为 `MANUAL`——**属预期，不是缺陷**；前端不得由 `origin` 反推「模型是否给过建议」 |
 | `summary_md` `summaryMd` | text | | 由用户或聚合建议生成的概述，**不复制沉淀正文** |
 | `sediment_count` `sedimentCount` | int | | 派生值，由 `card_sediment` 统计 |
 | `created_at` / `updated_at` | timestamptz | ✓ | |
@@ -621,7 +621,8 @@ queued → running → done
   - `file`: 图片二进制（jpg/png/webp，≤10MB）—— **与 `text` 二选一**
   - `text`: **v1.29** 纯文本题面（≤4000 字）—— **与 `file` 二选一**；无图时 `source` 必须是 `PASTE`
   - `source`: `PASTE` \| `UPLOAD` \| `CAPTURE`（有 `text` 传 `PASTE`；两者都缺或都传 → `GLEAN-2009`）
-  - `subject`: `MATH` \| `NETWORK`（用户可选；不传则自动判定）
+  - `subject`: 学科 code（取值须是 §3.20 词表里的 `ACTIVE` 项；用户可选，不传则自动判定）
+  - **v1.30（A123）自动判定口径**：按配置关键词表 `glean.ai.subject-keywords`（`code → [关键词…]`，缺省内置 `MATH`/`NETWORK` 两表）逐题匹配题面；**只有「唯一命中且该 code 在词表中为 `ACTIVE`」才改写**，多命中/零命中/词表不可用一律**保持请求值**（不猜、不报错）。命中的 code 必然出现在 `GET /api/meta/subjects` 里，前端下拉直接用其 `label`
   - `hint`: 可选文本（如「第三题开始」）
 - 响应 `201`：
 ```json
@@ -1145,7 +1146,7 @@ queued → running → done
 
 > 权限：本组全部端点要求 `role=ADMIN`（A106/A108）。匿名 → `401 GLEAN-1001`；普通用户 → `403 GLEAN-1006`。
 > 成本纪律：`estimatedCostCny` 直接聚合 `llm_call_log.cost_cny`，而单价仍是 DeepSeek 官方价、实际走百炼（A41 未做）→ **任何展示成本的界面必须与 `costNote` 同屏**，禁止单独展示金额。
-> 本组不含 CSV 导入三端点（预检 / 执行 / 批次回滚）——`A110–A112` 与审计表 `public_import_batch`/`public_import_row` 未实现，落在后续版本（迁移从 V14 起）。
+> 本组**包含** CSV 导入三端点（`import/preview`、`import`、`import/{batchId}/rollback`；v1.27 起入契约，审计表迁移 `V14`），故本组小计 10 个。
 
 #### `GET /api/admin/stats`
 - 鉴权：管理员（ADMIN）
@@ -1213,7 +1214,7 @@ queued → running → done
 - 响应 `200`：
   `{ "batchId": 9, "filename": "a.csv", "sha256": "…", "totalRows": 2, "summary": { "new": 2, "update": 0, "unchanged": 0, "conflict": 0, "error": 0 }, "rows": [{ "lineNo": 2, "action": "insert", "kpCode": "MATH.CALC", "questionId": null, "message": null }], "status": "validated", "appliedAt": null, "reused": false }`
 - 特有错误：`GLEAN-1002`（`file` 缺失或为空）、`GLEAN-2010`（文件 >5 MB 或数据行 >2000，`details.reason` 给出实际字节数/行数）
-- 说明：**预检不写公共库**，只写 §3.21/§3.22 两张审计表；`reused=true` 表示同 `sha256` 已存在 `applied` 批次，此时返回**旧批次**而不新建。
+- 说明：**预检不写公共库**，只写 §3.21/§3.22 两张审计表；`reused=true` 表示同 `sha256` 已存在 `applied` 批次，此时返回**旧批次**而不新建。**v1.30（A117）**：同 `sha256` 若已有 `validated`（预检过但未执行）批次，服务端会**先删旧批次与其行、再建新批次**——同一份文件反复预检只会留最新一条审计；`applied` / `rolled_back` 历史不受影响，也不会被复用。
 
 #### `POST /api/admin/public-questions/import`
 
@@ -1602,6 +1603,7 @@ mock/
 | v1.27 | 2026-11-28 | **公共库 CSV 导入入契约**（核实 `docs/backend-admin-import-001.md`、`docs/agent-todos-023-impl-001/002.md` 三份交付，并自查代码/库/测试）：① 新增 **§3.21 `public_import_batch`、§3.22 `public_import_row`**（导入批次与逐行留痕，`before/after` 快照支持回滚）——表数 20 → **22**；② §5.10 增**导入三端点**（`import/preview` multipart、`import`、`import/{batchId}/rollback`），管理台端点 7 → **10**，端点总数 62 → **65**；③ **A113 已落地**：§5.1 `role` 由「实现未返回」改为「已返回」（`MeResponse` 第七键，读库）；④ CSV 口径澄清：真实文件**无 `options_md` 列**，选择题校验＝「从 `stem_md` 提取选项字母 + `answer` 必须写成 `选 X：<选项原文逐字>`」，`final_answer` 作为 `answer` 别名接受；⑤ 幂等与状态机写明：`apply` 对已 `applied` 批次返回全零计数、同 `sha256` 复用旧批次（前端以响应 `batchId` 为准）、`rollback` 仅 `applied` 可回滚且超 24 小时需 `?force=true`、回滚遇沉淀引用时置 `is_active=false` 而非物理删；⑥ **遗留语义告示**：导入的「文件过大 / 批次状态不对」当前复用 `GLEAN-2009`（message 为「拆分或框选参数非法」，语义不贴），已派发 **A114** 新增 `GLEAN-2010`/`GLEAN-2011`，批准后 v1.28 收编，在此之前前端显示 `details.reason`。**本版不含**：`page.source=TEXT`、文本建页入参、`question.short_answer`（对话式，顺延 v1.28）；`card.origin`、`GET /api/me/stats`（v1.29）；学科自动识别接线与 `GET /api/meta/subjects`（v1.30） | B、C 同步升 v1.27 |
 | v1.28 | 2026-11-28 | **导入错误码自立门户 + `summary` 形状校正**（核实 `docs/backend-todos-024-impl-001.md`、`docs/agent-todos-024-impl-001.md`，并自查代码行/库/测试）：① 新增 **`GLEAN-2010 IMPORT_INVALID`（400）** 与 **`GLEAN-2011 IMPORT_STATE_INVALID`（409）**，`PublicImportService` 六处 `SPLIT_CROP_INVALID` 全部替换（复查该文件 **0 残留**，crop/split 的 2009 用途一处未动）；错误码 40 → **42**；② **§5.10 导入 `summary` 校正为五键 `{new, update, unchanged, conflict, error}`**——v1.27 写成四键 `{new, update, skip, error}` 是**我的错**（照抄交付文档未核代码），并写明 `summary.error` 不含 `conflict`、而库内 `error_count` 含 `conflict`；③ §5.10 补「CSV 单元格校验」清单（`stem_md` 10–2000 且禁 `\(`/`\[`、`solution_md` ≥40、`provenance` 五键、`verifiedBy` 三值、`verified` 降级即 `conflict`、同知识点题干去重）；④ 三处「特有错误」由 `GLEAN-2009` 改为 2010/2011，v1.27 的「语义告示」段落撤销。**本版不含**：`page.source=TEXT`/`question.short_answer`（对话式 v1.29）、`card.origin`/`GET /api/me/stats`（v1.30）、学科自动识别接线（v1.31）、5 MB / 2000 行额度放宽（A116 待裁决） | B、C 同步升 v1.28 |
 | v1.29 | 2026-11-28 | **对话式 / 卡片来源 / 个人统计 / 学科元数据入契约**（为统一派发批次 `docs/agent-todos-026.md` 锁字段）：① `POST /api/pages` 增 **`text` 入参**（≤4000 字，与 `file` **二选一**；无图时 `source=PASTE`），`page.image_path` 改为可空，两类冲突或超长 → `GLEAN-2009`；**并纠正 v1.27 的措辞**：文本建页用已有的 `PASTE`，**不引入 `TEXT` 值、无需迁移**；② `question` 增 **`short_answer`**（varchar(200)，`done` 时由服务端从 `final_answer` 抽首句，抽不出即 `null`）；③ `card` 增 **`origin`**（`MANUAL`/`SEDIMENT`/`SUGGEST`，服务端写入）+ §4.1 新增 `cardOrigin` 枚举；④ 新增 **`PATCH /api/questions/{questionId}/subject`**（用户改自己的学科，幂等，`GLEAN-2009` 非法/`GLEAN-2006` 不存在）；⑤ 新增 **`GET /api/meta/subjects`**（非管理员只读词表，仅 `ACTIVE`）；⑥ 新增 **`GET /api/me/stats`**（「我的」页唯一来源，六组派生统计，空账号返回全零对象）。端点 65 → **68**；§7 标题漏改的「40 个」一并纠正为 **42**。**本版不含**：学科自动识别接线（`SubjectResolver`，v1.30）、学科种子补到 10 项（等管理页验收）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.29 |
+| v1.30 | 2026-11-28 | **统一批次 026 追认（A117–A123）+ 三处过时表述纠正**（核实 `docs/backend-todos-026-impl-001.md`、`docs/agent-todos-026-impl-001.md`，并自查代码、库内数据、22:14 测试（74 例 / 0 失败 / 11 跳过）与活体探针）：① **A117 写入 §5.10 preview**——同 `sha256` 已有 `validated` 批次时先删旧批次与其行再建新批，同文件反复预检只留最新审计（实测 `smoke-good.csv` 6 次预检后仅存 1 条 `validated`，`rolled_back` 9 条历史保留）；② **A123 写入 §5.2**——学科自动判定按 `glean.ai.subject-keywords` 逐题匹配，唯一命中且 `ACTIVE` 才改写，多命中/零命中一律保持请求值；③ §3.11 `card.origin` 的 `SUGGEST` 明确为**内存指纹**（30 分钟、重启即失效），重启后降级 `MANUAL` 属预期；④ 删掉 §5.10 顶部「本组不含导入三端点、A110–A112 未实现」的过时段落（v1.27 已实现，本组 10 个）；⑤ 追认已落实现并用活体验证：`POST /api/pages` 的 `text`（201 / `questionCount=2` / 无图三列 `null` / `source=PASTE`）、`question.shortAnswer`（穷举 8 条均为「答案段首句」，其中 `极限值为 \\$` 是解答原文本身，非抽取截断）、`GET /api/me/stats`（六组键全中，空账号全零）、`GET /api/meta/subjects`（只返 `ACTIVE`、按 `sortOrder`）、`PATCH /api/questions/`{id}`/subject`（`GLEAN-2006`→404、`GLEAN-1006`→403、`GLEAN-2009`→400，均实测）。**本版不含**：学科种子补到 10 项（等管理页验收）、`card.origin` 指纹持久化（A124 待裁决）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.30 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

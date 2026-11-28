@@ -17,6 +17,7 @@ import com.glean.ai.SolvabilityChecker;
 import com.glean.ai.SolveOrchestrator;
 import com.glean.common.error.ErrorCode;
 import com.glean.common.error.GleanException;
+import com.glean.common.util.ShortAnswerExtractor;
 import com.glean.common.web.SseRegistry;
 import com.glean.config.GleanProperties;
 import com.glean.domain.dto.SolveRequest;
@@ -180,7 +181,9 @@ public class SolveService {
                             "usage", mapOf("tokensIn", message.getTokensIn(), "tokensOut", message.getTokensOut()),
                             "jobId", null));
                 } else {
-                    persistence.finishSuccess(question, message);
+                    // A119（api-spec v1.29）：成功定稿时才从「## 最终答案」抽首句，抽不出就是 null。
+                    persistence.finishSuccess(question, message,
+                            ShortAnswerExtractor.extract(content.toString()));
                     // M2：入队真任务（SEDIMENT_EXTRACT），done 事件先带 jobId，再异步执行；
                     // 任务失败不影响本次解答（backend-guide §12）。
                     jobId = sedimentPipeline.enqueue(userId, question.getId(), message.getSessionId(),

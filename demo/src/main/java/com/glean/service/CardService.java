@@ -48,8 +48,11 @@ public class CardService {
 
     private final KnowledgePointMapper knowledgePointMapper;
 
+    private final CardSuggestionMemory suggestionMemory;
+
     public CardService(CardMapper cardMapper, CardSedimentMapper cardSedimentMapper, SedimentMapper sedimentMapper,
-            KnowledgePointMapper knowledgePointMapper) {
+            KnowledgePointMapper knowledgePointMapper, CardSuggestionMemory suggestionMemory) {
+        this.suggestionMemory = suggestionMemory;
         this.cardMapper = cardMapper;
         this.cardSedimentMapper = cardSedimentMapper;
         this.sedimentMapper = sedimentMapper;
@@ -66,7 +69,8 @@ public class CardService {
         List<CardSummary> items = new ArrayList<>();
         for (Card card : result.getRecords()) {
             items.add(new CardSummary(card.getId(), card.getTitle(), card.getKnowledgePointId(),
-                    card.getSedimentCount(), card.getUpdatedAt()));
+                    card.getSedimentCount(), card.getOrigin() == null ? "MANUAL" : card.getOrigin(),
+                    card.getUpdatedAt()));
         }
         return PagedResult.of(items, p, s, result.getTotal());
     }
@@ -88,6 +92,7 @@ public class CardService {
         card.setKnowledgePointId(request.knowledgePointId());
         card.setSummaryMd(request.summaryMd());
         card.setSedimentCount(sedimentIds.size());
+        card.setOrigin(resolveOrigin(userId, request.knowledgePointId(), sedimentIds));
         cardMapper.insert(card);
 
         int order = 0;
@@ -197,6 +202,12 @@ public class CardService {
             }
         }
         List<CardSuggestResponse.SuggestedItem> items = new ArrayList<>();
+        List<Long> pickedIds = new ArrayList<>();
+        for (Sediment s : picked) {
+            pickedIds.add(s.getId());
+        }
+        // A120：记下这次建议的指纹，随后同指纹建卡即判 origin=SUGGEST（命中一次即消费）。
+        suggestionMemory.remember(userId, knowledgePointId, pickedIds);
         for (int i = 0; i < picked.size(); i++) {
             Sediment s = picked.get(i);
             items.add(new CardSuggestResponse.SuggestedItem(s.getId(), i == 0 ? "TYPICAL" : "DETAIL",
@@ -211,6 +222,18 @@ public class CardService {
                 : "围绕「" + name + "」的 " + picked.size() + " 条沉淀可聚为一张卡片";
         return new CardSuggestResponse(new CardSuggestResponse.Suggestion(name + "的三类要点", knowledgePointId,
                 summary, items, pairs));
+    }
+
+    /**
+     * A120（api-spec v1.29 §3.11）：{@code card.origin} 由服务端按创建路径写入，前端只读。
+     * 采纳聚合建议（{@code POST /api/cards/suggest} 之后用同一知识点与沉淀集合建卡）→ SUGGEST；
+     * 从沉淀创建（请求带 sedimentIds）→ SEDIMENT；空白手建 → MANUAL。
+     */
+    private String resolveOrigin(Long userId, Long knowledgePointId, List<Long> sedimentIds) {
+        if (suggestionMemory.consume(userId, knowledgePointId, sedimentIds)) {
+            return "SUGGEST";
+        }
+        return sedimentIds.isEmpty() ? "MANUAL" : "SEDIMENT";
     }
 
     private Card loadOwned(Long userId, Long cardId) {

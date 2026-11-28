@@ -14,6 +14,8 @@ import {
   type AdminPublicQuestionQuery,
   type AdminPublicQuestionRow,
 } from '@/api/admin'
+import { ApiError } from '@/api/request'
+import { useSubjects } from '@/composables/useSubjects'
 import { COPY } from '@/utils/copy'
 
 /**
@@ -46,10 +48,16 @@ const importError = ref<string | null>(null)
 const importForceHint = ref<string | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 
+const { options: subjectOptions, load: loadSubjects } = useSubjects()
 const filterSubject = ref<string>('')
 const filterVerified = ref<string>('')
 const filterActive = ref<string>('')
 const keyword = ref('')
+
+/** 只为 B82 的分支判定服务：拿到错误码，其余一律走 importErrorText */
+function errorCodeOf(cause: unknown): string | null {
+  return cause instanceof ApiError ? cause.code : null
+}
 
 const hasRows = computed(() => rows.value.length > 0)
 
@@ -140,7 +148,7 @@ function stemPreview(text: string): string {
 const importCanApply = computed<boolean>(() => {
   const preview = importPreview.value
   if (preview === null || importApplied.value !== null) return false
-  const busyRows = preview.summary.error + (preview.summary.conflict ?? 0)
+  const busyRows = preview.summary.error + preview.summary.conflict
   return busyRows === 0
 })
 
@@ -153,17 +161,13 @@ interface ImportSummaryPart {
 const importSummaryParts = computed<ImportSummaryPart[]>(() => {
   const summary = importPreview.value?.summary
   if (!summary) return []
-  const parts: ImportSummaryPart[] = [
+  return [
     { label: COPY.admin.importSummaryNew, value: summary.new },
     { label: COPY.admin.importSummaryUpdate, value: summary.update },
-    { label: COPY.admin.importSummarySkip, value: summary.skip ?? summary.unchanged ?? 0 },
+    { label: COPY.admin.importSummaryUnchanged, value: summary.unchanged },
+    { label: COPY.admin.importSummaryConflict, value: summary.conflict, danger: summary.conflict > 0 },
     { label: COPY.admin.importSummaryError, value: summary.error, danger: summary.error > 0 },
   ]
-  const conflict = summary.conflict ?? 0
-  if (conflict > 0) {
-    parts.push({ label: COPY.admin.importSummaryConflict, value: conflict, danger: true })
-  }
-  return parts
 })
 
 function resetImport(): void {
@@ -201,6 +205,12 @@ async function onImportFileChange(event: Event): Promise<void> {
   try {
     importPreview.value = await previewAdminImport(picked)
   } catch (cause) {
+    // B82：GLEAN-2010 文件本身非法 → 弹窗留着，只把选中文件清掉，方便重选
+    if (errorCodeOf(cause) === 'GLEAN-2010') {
+      importFile.value = null
+      importPreview.value = null
+      input.value = ''
+    }
     importError.value = importErrorText(cause) || COPY.admin.importFailed
   } finally {
     importBusy.value = false
@@ -217,6 +227,21 @@ async function runImport(): Promise<void> {
     importApplied.value = await applyAdminImport(preview.batchId)
     void load()
   } catch (cause) {
+    // B82：GLEAN-2011 批次状态不允许 → 关弹窗并把当前文件重新预检一次，不给重试按钮
+    if (errorCodeOf(cause) === 'GLEAN-2011') {
+      const file = importFile.value
+      importOpen.value = false
+      importApplied.value = null
+      ElMessage.info(COPY.admin.importRevalidateNotice)
+      if (file) {
+        try {
+          importPreview.value = await previewAdminImport(file)
+        } catch {
+          importPreview.value = null
+        }
+      }
+      return
+    }
     importError.value = importErrorText(cause) || COPY.admin.importFailed
   } finally {
     importBusy.value = false
@@ -246,6 +271,7 @@ async function runRollback(force = false): Promise<void> {
 }
 
 onMounted(() => {
+  void loadSubjects()
   void load()
 })
 </script>
@@ -266,8 +292,7 @@ onMounted(() => {
     <div class="admin-filters">
       <el-select v-model="filterSubject" class="admin-filter" :placeholder="COPY.admin.filterSubject" @change="search">
         <el-option value="" :label="COPY.admin.filterAll" />
-        <el-option value="MATH" :label="COPY.admin.subjectMath" />
-        <el-option value="NETWORK" :label="COPY.admin.subjectNetwork" />
+        <el-option v-for="item in subjectOptions" :key="item.code" :value="item.code" :label="item.label" />
       </el-select>
       <el-select v-model="filterVerified" class="admin-filter" :placeholder="COPY.admin.filterVerified" @change="search">
         <el-option v-for="option in VERIFIED_OPTIONS" :key="option.value" :value="option.value" :label="option.label" />

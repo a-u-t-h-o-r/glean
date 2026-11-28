@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUploadStore } from '@/stores/upload'
+import { useSubjects } from '@/composables/useSubjects'
 import { ACCEPT_IMAGE } from '@/utils/image'
 import { COPY } from '@/utils/copy'
-import type { PageSource, Subject } from '@/api/types'
+import type { PageSource } from '@/api/types'
 
 const store = useUploadStore()
 const pickInput = ref<HTMLInputElement | null>(null)
 const captureInput = ref<HTMLInputElement | null>(null)
 
-const SUBJECTS: { value: Subject; label: string }[] = [
-  { value: 'MATH', label: COPY.workbench.subjectMath },
-  { value: 'NETWORK', label: COPY.workbench.subjectNetwork },
-]
+// 学科下拉走词表（api-spec v1.29 §5.9），不写死
+const { options: subjectOptions, refresh: refreshSubjects } = useSubjects()
+onMounted(() => {
+  void useSubjects().load()
+})
 
 /** 四段映射见 frontend-guide §5.1：压缩 0–40、上传 40–70、识别 70–95、完成 100 */
 const STAGES = computed(() => [
@@ -91,11 +93,18 @@ function onDrop(event: DragEvent): void {
     <div class="upload-meta">
       <div class="upload-meta__row">
         <span class="upload-meta__label">{{ COPY.workbench.subject }}</span>
-        <el-radio-group v-model="store.subject" size="small" :disabled="store.busy">
-          <el-radio-button v-for="item in SUBJECTS" :key="item.value" :value="item.value">
-            {{ item.label }}
-          </el-radio-button>
-        </el-radio-group>
+        <el-select
+          v-model="store.subject"
+          size="small"
+          class="upload-meta__select subject-select"
+          :disabled="store.busy"
+          :placeholder="COPY.workbench.subjectLabel"
+        >
+          <el-option v-for="item in subjectOptions" :key="item.code" :label="item.label" :value="item.code" />
+        </el-select>
+        <el-button link size="small" :disabled="store.busy" @click="refreshSubjects()">
+          {{ COPY.workbench.subjectRefresh }}
+        </el-button>
       </div>
       <el-input
         v-model="store.hint"

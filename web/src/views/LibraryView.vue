@@ -6,18 +6,19 @@ import { getPublicKnowledgePoint, listPublicKnowledgePoints } from '@/api/public
 import { ApiError } from '@/api/request'
 import { useAdminStore } from '@/stores/admin'
 import { COPY } from '@/utils/copy'
+import { useSubjects } from '@/composables/useSubjects'
 import type {
   LibraryNode,
   LibraryTree,
   PublicKnowledgePointDetail,
   PublicKnowledgePointSummary,
-  Subject,
 } from '@/api/types'
 
 const tree = ref<LibraryTree | null>(null)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
-const subject = ref<Subject>('MATH')
+const { options: subjectOptions, load: loadSubjects, defaultSubject } = useSubjects()
+const subject = ref<string>(defaultSubject.value)
 
 /* 公共库（api-spec §5.8，只读；没有 tree 端点，客户端按 parentId 组树） */
 const tab = ref<'mine' | 'public'>('mine')
@@ -63,7 +64,7 @@ async function load(): Promise<void> {
   }
 }
 
-function switchSubject(next: Subject): void {
+function switchSubject(next: string): void {
   if (subject.value === next) return
   subject.value = next
   void load()
@@ -122,7 +123,15 @@ async function openPublicDetail(knowledgePointId: number): Promise<void> {
 }
 
 onMounted(async () => {
-  void load()
+  // 先取学科词表：默认学科取词表首项（v1.29 §5.9），词表拿不到就保持 MATH
+  await loadSubjects()
+  const nextDefault = defaultSubject.value
+  if (nextDefault !== subject.value) {
+    subject.value = nextDefault
+    void load()
+  } else {
+    void load()
+  }
   // B71：登录页通常已探测过能力；只有在 unknown（例如直接刷新 /library）时补一次，
   // 拿到 denied 后不再重试，因此这条路径不会产生 403 请求。
   if (admin.capability === 'unknown') await admin.ensure()
@@ -145,9 +154,10 @@ watch(tab, (next) => {
     <header class="library-head">
       <h1 class="glean-h1" tabindex="-1">{{ COPY.titles.library }}</h1>
       <div class="library-head__actions">
-        <el-radio-group :model-value="subject" size="small" @change="switchSubject($event as Subject)">
-          <el-radio-button value="MATH">{{ COPY.workbench.subjectMath }}</el-radio-button>
-          <el-radio-button value="NETWORK">{{ COPY.workbench.subjectNetwork }}</el-radio-button>
+        <el-radio-group :model-value="subject" size="small" @change="switchSubject($event as string)">
+          <el-radio-button v-for="item in subjectOptions" :key="item.code" :value="item.code">
+            {{ item.label }}
+          </el-radio-button>
         </el-radio-group>
         <el-button size="small" :loading="loading" @click="load">{{ COPY.library.refresh }}</el-button>
       </div>

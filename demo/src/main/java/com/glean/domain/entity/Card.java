@@ -21,6 +21,9 @@ public class Card {
 
     private Long knowledgePointId;
 
+    /** MANUAL | SEDIMENT | SUGGEST —— 服务端按创建路径写入，前端只读（api-spec v1.29 §3.11） */
+    private String origin;
+
     private String summaryMd;
 
     private Integer sedimentCount;

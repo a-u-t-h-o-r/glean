@@ -6,7 +6,15 @@
 
 /* ===== §4.1 枚举（两端必须逐字一致） ===== */
 
+/**
+ * 契约里已知的两个学科码，仅供文案映射与兜底使用。
+ * v1.29 起学科是**运行时词表**（GET /api/meta/subjects），所以实体上的 subject 用 string，
+ * 不能再用这个联合类型收窄——否则词表新增一项就会编译不过。
+ */
 export type Subject = 'MATH' | 'NETWORK'
+
+/** 实体上的学科码：来自运行时词表，不写死（api-spec v1.29 §5.9） */
+export type SubjectCode = string
 export type PageStatus = 'parsed' | 'needs_review'
 export type PageSource = 'PASTE' | 'UPLOAD' | 'CAPTURE'
 /** api-spec v1.16 §4.1：`invalid` = 题面经复核确认不足，本题作废（不生成沉淀） */
@@ -63,7 +71,7 @@ export interface ApiErrorBody {
 export type AdminRole = 'USER' | 'ADMIN'
 
 export interface Profile {
-  subject: Subject | null
+  subject: SubjectCode | null
   target: string | null
   level: string | null
 }
@@ -114,7 +122,7 @@ export interface SplitBbox {
 export interface PageQuestion {
   id: number
   orderIndex: number
-  subject: Subject
+  subject: SubjectCode
   stemMd: string
   stemBlocks: StemBlock[] | null
   /** v1.23 只读：识图阶段该题的模型自评置信度（0~1），null = 未提供；仅用于提示，不参与判定 */
@@ -144,7 +152,7 @@ export interface Question {
   id: number
   pageId: number
   orderIndex: number
-  subject: Subject
+  subject: SubjectCode
   stemMd: string
   stemBlocks: StemBlock[] | null
   solveState: SolveState
@@ -273,7 +281,7 @@ export type GateRule =
 /** 列表摘要（不含 solutionMd 全文） */
 export interface SedimentSummary {
   id: number
-  subject: Subject
+  subject: SubjectCode
   stemMd: string
   methodMd: string | null
   status: SedimentStatus
@@ -317,7 +325,7 @@ export interface LibraryNode {
 }
 
 export interface LibraryTree {
-  subject: Subject
+  subject: SubjectCode
   nodes: LibraryNode[]
   unmountedCount: number
 }
@@ -338,7 +346,7 @@ export interface KnowledgePointDetail {
   id: number
   code: string
   name: string
-  subject: Subject
+  subject: SubjectCode
   descriptionMd: string | null
   mastery: Mastery | null
   sampleCount: number
@@ -352,7 +360,7 @@ export interface PublicKnowledgePointSummary {
   id: number
   code: string
   name: string
-  subject: Subject
+  subject: SubjectCode
   level: number
   parentId: number | null
 }
@@ -361,7 +369,7 @@ export interface PublicKnowledgePointDetail {
   id: number
   code: string
   name: string
-  subject: Subject
+  subject: SubjectCode
   level: number
   descriptionMd: string | null
   aliases: string[] | null
@@ -385,7 +393,7 @@ export interface PublicQuestionProvenance {
 export interface PublicQuestion {
   id: number
   knowledgePointId: number
-  subject: Subject
+  subject: SubjectCode
   stemMd: string
   solutionMd: string | null
   answer: string | null
@@ -399,11 +407,15 @@ export interface PublicQuestion {
 
 export type CardItemRole = 'TYPICAL' | 'DETAIL'
 
+/** 卡片来源（api-spec v1.29 §4.1 `cardOrigin`）；旧数据可能缺失，读取方按 MANUAL 兜底 */
+export type CardOrigin = 'MANUAL' | 'SEDIMENT' | 'SUGGEST'
+
 export interface CardSummary {
   id: number
   title: string
   knowledgePointId: number | null
   sedimentCount: number
+  origin?: CardOrigin | null
   updatedAt: string
 }
 
@@ -421,6 +433,8 @@ export interface CardDetail {
   title: string
   knowledgePointId: number | null
   summaryMd: string | null
+  /** 缺少时按 MANUAL（手动创建）兜底，不报错 */
+  origin?: CardOrigin | null
   items: CardItem[]
 }
 

@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import MarkdownView from '@/components/MarkdownView.vue'
 import MethodRefsLine from '@/components/MethodRefsLine.vue'
-import { getQuestion, retryQuestion, skipQuestion, streamMessage, streamSolve } from '@/api/questions'
+import {
+  getQuestion,
+  patchQuestionSubject,
+  retryQuestion,
+  skipQuestion,
+  streamMessage,
+  streamSolve,
+} from '@/api/questions'
+import { useSubjects } from '@/composables/useSubjects'
 import { listMessages } from '@/api/sessions'
 import { ApiError } from '@/api/request'
 import type { Question, SessionMessage, SolveStage } from '@/api/types'
@@ -25,6 +34,39 @@ const solveError = ref<{ code: string; message: string } | null>(null)
 let abort: AbortController | null = null
 
 const questionId = computed(() => Number(props.questionId))
+
+/** B87：学科下拉走词表；改学科成功后原地更新，不重算已完成的解答（api-spec v1.29 §5.2） */
+const { options: subjectOptions, labelOf: subjectLabelOf, load: loadSubjects } = useSubjects()
+const subjectOpen = ref(false)
+const subjectDraft = ref('')
+const subjectBusy = ref(false)
+
+function openSubjectDialog(): void {
+  subjectDraft.value = question.value?.subject ?? ''
+  subjectOpen.value = true
+}
+
+async function submitSubject(): Promise<void> {
+  const current = question.value
+  if (!current || subjectBusy.value) return
+  const next = subjectDraft.value
+  if (!next || next === current.subject) {
+    subjectOpen.value = false
+    return
+  }
+  subjectBusy.value = true
+  try {
+    const result = await patchQuestionSubject(current.id, next)
+    question.value = { ...current, subject: result.subject }
+    ElMessage.success(COPY.workbench.changeSubjectDone)
+    subjectOpen.value = false
+  } catch (cause) {
+    const code = cause instanceof ApiError ? cause.code : ''
+    ElMessage.error(`${COPY.workbench.changeSubjectFailed} ${code}`.trim())
+  } finally {
+    subjectBusy.value = false
+  }
+}
 
 
 const stateLabel = computed(() => {
@@ -114,6 +156,7 @@ async function load(): Promise<void> {
 }
 
 onMounted(() => {
+  void loadSubjects()
   void load()
 })
 
@@ -293,7 +336,8 @@ async function giveUp(): Promise<void> {
         <span v-if="question">#{{ question.orderIndex }}</span>
       </h1>
       <div class="solve-head__meta">
-        <el-tag v-if="question" size="small" effect="plain">{{ question.subject }}</el-tag>
+        <el-tag v-if="question" class="solve-subject" size="small" effect="plain">{{ subjectLabelOf(question.subject) }}</el-tag>
+        <el-button v-if="question" class="solve-subject-change" link size="small" @click="openSubjectDialog">{{ COPY.workbench.changeSubject }}</el-button>
         <el-tag size="small" :type="stateTagType">{{ stateLabel }}</el-tag>
         <el-button v-if="canSolve" size="small" type="primary" @click="startSolve">
           {{ COPY.solve.startSolve }}
@@ -413,6 +457,18 @@ async function giveUp(): Promise<void> {
         </div>
       </section>
     </template>
+
+    <el-dialog v-model="subjectOpen" class="subject-dialog" :title="COPY.workbench.changeSubjectTitle" width="420px" append-to-body>
+      <el-select v-model="subjectDraft" :placeholder="COPY.workbench.subjectLabel" style="width: 100%">
+        <el-option v-for="item in subjectOptions" :key="item.code" :value="item.code" :label="item.label" />
+      </el-select>
+      <template #footer>
+        <el-button :disabled="subjectBusy" @click="subjectOpen = false">{{ COPY.common.cancel }}</el-button>
+        <el-button type="primary" :loading="subjectBusy" @click="submitSubject">
+          {{ COPY.workbench.changeSubject }}
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 

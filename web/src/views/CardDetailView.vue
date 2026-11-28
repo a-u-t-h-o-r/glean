@@ -26,6 +26,18 @@ const cardId = computed(() => Number(props.cardId))
 const typicals = computed(() => card.value?.items.filter((item) => item.role === 'TYPICAL') ?? [])
 const details = computed(() => card.value?.items.filter((item) => item.role === 'DETAIL') ?? [])
 
+/** card.origin（v1.29 §4.1），缺省按手动创建兜底 */
+const originLabel = computed(() => {
+  switch (card.value?.origin) {
+    case 'SEDIMENT':
+      return COPY.cards.originSediment
+    case 'SUGGEST':
+      return COPY.cards.originSuggest
+    default:
+      return COPY.cards.originManual
+  }
+})
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
@@ -128,7 +140,12 @@ onMounted(() => {
 <template>
   <div class="glean-page card-detail">
     <header class="detail-head">
-      <h1 class="glean-h1" tabindex="-1">{{ card?.title ?? COPY.cards.detailTitle }}</h1>
+      <h1 class="glean-h1" tabindex="-1">
+        {{ card?.title ?? COPY.cards.detailTitle }}
+        <el-tag v-if="card" size="small" type="info" effect="plain" class="detail-head__origin">
+          {{ originLabel }}
+        </el-tag>
+      </h1>
       <div class="detail-head__actions">
         <router-link to="/cards">
           <el-button size="small" text>{{ COPY.cards.backToList }}</el-button>
@@ -242,6 +259,11 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.detail-head__origin {
+  margin-left: 8px;
+  vertical-align: middle;
 }
 
 .detail-head__actions {

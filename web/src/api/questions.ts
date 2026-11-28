@@ -44,8 +44,30 @@ export const retryQuestion = (questionId: number, hint?: string): Promise<RetryR
     body: JSON.stringify(hint ? { hint } : {}),
   })
 
+export interface SubjectPatchResult {
+  id: number
+  subject: string
+  updatedAt: string
+}
+
+/**
+ * `PATCH /api/questions/{questionId}/subject`（api-spec v1.29 §5.2）。
+ *
+ * 幂等：同值重复提交返回 200；`GLEAN-2009` 表示词表里没有/非 ACTIVE 的学科（`details.reason` 给提示）。
+ * 只改 `question.subject`，**不重算已完成的解答**（学科只影响检索、分组与统计）。
+ */
+export const patchQuestionSubject = (
+  questionId: number,
+  subject: string,
+): Promise<SubjectPatchResult> =>
+  apiFetch<SubjectPatchResult>(`/questions/${questionId}/subject`, {
+    method: 'PATCH',
+    body: JSON.stringify({ subject }),
+  })
+
 export interface SolveInput {
-  subject: Subject
+  /** 学科码来自运行时词表（v1.29 §5.9） */
+  subject: string
   style: 'step_by_step'
   hint?: string
   sessionId?: number
