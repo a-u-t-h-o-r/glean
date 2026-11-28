@@ -1,0 +1,81 @@
+# progress-001 · 进度快照（2026-11-28 21:35）
+
+> 口径：本文件是**某一时刻的快照**，不是长期规划；规划见 `docs/refactor-consolidated-001.md`，字段权威见 `docs/api-spec.md` v1.28。
+> 数据来源：我自己在代码与库里查的（控制器注解、迁移目录、`web/src/views`、`mvnw test`），不是交付方自述。
+
+## 1. 整体坐标
+
+| 维度 | 当前值 | 依据 |
+|---|---|---|
+| 契约版本 | **v1.28** | `docs/api-spec.md:3` |
+| 端点 | **65 个**（17 个控制器，注解计数 65） | `demo/src/main/java/com/glean/controller/*.java` |
+| 表 | **22 张** | 契约 §3 |
+| 迁移 | **V1–V14**（14 个，无跳号） | `demo/src/main/resources/db/migration/` |
+| 错误码 | **42 个** | 契约 §7 |
+| SSE 事件 | 6 个 + 1 条心跳注释 | 契约 §6 |
+| 后端测试 | **62 通过 / 0 失败 / 11 跳过** | 我跑 `mvnw -B test`（BUILD SUCCESS） |
+| 前端视图 | **18 个**（16 主站 + 2 管理台） | `web/src/views/` |
+| 前端体积 | 主入口 gzip ≈ **358.5 kB**；ECharts 只在 `/admin` 分片 | 交付实测 + 我核 `dist` |
+| 公共库数据 | **32 知识点 / 40 题 / 11 条 PREREQ** | V5 种子 + 库内 `public_question` 40 行 |
+| 用户数据 | 开发库 `app_user` 301 行（1 ADMIN） | `docker exec demo-db psql` |
+
+## 2. 按 PRD 模块的完成度
+
+✅ = 已完成并有实测；⚠️ = 可用但缺字段/待验收；❌ = 未实现
+
+| PRD 模块 | 端点 | 前端 | 状态 |
+|---|---|---|---|
+| 账号与身份（注册/登录/刷新/me/登出） | `/api/auth/*` 5 个 | `LoginView` | ✅ |
+| 拍照建页（上传图片 + 学科/提示） | `POST /api/pages` | `WorkbenchView` | ✅ |
+| OCR 与拆题（重解析/合并/框选） | `/api/pages/{id}/reparse`、`questions/merge`、`crop` | 同上 | ✅ |
+| 逐题解答（SSE，含追问/重试/跳过/作废） | `/api/questions/{id}/solve` 等 8 个 + `/api/sessions/*` 5 个 | `SolveView` | ✅ |
+| 闸门检查（8 条规则，四条常驻 + 四条可选） | 随 `sediment.gateReport` | `SedimentDetailView` | ✅ |
+| 待定区（列表/详情/确认/驳回/编辑/删除/相似） | `/api/sediments/*` 8 个 | `PendingView` | ✅ |
+| 个人库（树 + 知识点页） | `/api/library/*` 2 个 | `LibraryView`、`KnowledgePointView` | ✅ |
+| 卡片（增删改查 + 关联沉淀 + 建议） | `/api/cards/*` 8 个 | `Card*View` 3 个 | ⚠️ 缺 `card.origin`（来源）→ v1.30 |
+| 复习（到期/会话/记录/统计） | `/api/reviews/*` 5 个 | `Review*View` 4 个 | ✅（漏斗优化按所有者要求暂不动） |
+| 公共库（浏览，仅 ADMIN） | `/api/public/*` 3 个 | 管理台页签 | ✅ |
+| 管理台 · 流量与计费 | `GET /api/admin/stats` | `AdminDashboardView`（ECharts） | ⚠️ **待所有者验收** |
+| 管理台 · 公共题管理 + CSV 导入/回滚 | `/api/admin/public-questions` 2 个 + `/api/admin/import/*` 3 个 | `AdminPublicQuestionsView` | ⚠️ 待验收（B80 已通） |
+| 管理台 · 学科词表 | `/api/admin/subjects` 4 个 | 同上 | ⚠️ 种子只有 `MATH`/`NETWORK` 两项（10 项待所有者验收后补） |
+| **对话式（粘贴文本建页）** | — | — | ❌ `POST /api/pages` 只有 `file` 必填、无 `text` 入参；`page.source` 无 `TEXT` 值 → **v1.29** |
+| **我的一页（个人统计）** | — | `ProfileView` 仅展示 `me` | ❌ 缺 `GET /api/me/stats` → **v1.30** |
+| **学科自动识别接线** | — | — | ❌ 缺 `SubjectResolver`、`GET /api/meta/subjects`、`PATCH /api/questions/{id}/subject` → **v1.31** |
+
+## 3. 按工作包的人日口径
+
+蓝图 `docs/refactor-consolidated-001.md` 六包合计 **19.3 人日**：
+
+| 包 | 内容 | 人日 | 状态 |
+|---|---|---|---|
+| A | 地基（角色、鉴权、`me.role`） | 0.5 | ✅ 已落地（v1.26/v1.27） |
+| B | 管理台（看板 + 公共题 + 学科 + 导入） | 6.3 | ✅ 已落地（v1.26–v1.28） |
+| C | 对话式（文本建页） | 5 | ❌ 未开始（v1.29） |
+| D | 个人库增量 | 1.2 | ❌ 未开始 |
+| E | 学科接线 | 5 | ❌ 未开始（v1.31） |
+| F | 卡片增量 | 1.3 | ❌ 未开始（v1.30） |
+
+**进度**：约 **6.8 / 19.3 人日（35%）** 的重构工作量已落地；剩余 **12.5 人日**。
+注意：这是**重构包**口径，不含此前 M1/M2（拍照建页 → 拆题 → 解答 → 沉淀 → 个人库 → 卡片 → 复习）那段早已完成的主体功能。
+
+## 4. 下一步（已派发/待派发）
+
+| 批次 | 内容 | 状态 |
+|---|---|---|
+| 待办 025 | A117（preview 覆盖同 sha 旧批次）、B81（`summary` 五键）、B82（409/400 分开）、B83（探针收尾自清） | ✅ 已派发 |
+| v1.29 | 对话式：`page.source=TEXT`、`POST /api/pages` 的 `text` 入参与 `file` 二选一、`question.short_answer` | 待上 |
+| v1.30 | 卡片 + 我的：`card.origin`、`GET /api/me/stats` | 待上 |
+| v1.31 | 学科：`SubjectResolver`、`GET /api/meta/subjects`、`PATCH /api/questions/{id}/subject`、学科种子补到 10 项 | 待上 |
+
+## 5. 环境与运维现状
+
+- 8080：**别人的实例**（pid 13772，健康 UP）——我不重启、不动。
+- 15432：`demo-db`（pgvector pg16）在跑。
+- 5173：**未起**（所有者明确「现在不需要起」）。
+
+## 6. 已知欠账（不影响验收，但要记着）
+
+1. 管理台**尚未被所有者验收**（验收后才谈学科种子补 10 项）。
+2. 复习漏斗优化按所有者要求**暂不做**，等卡片与「我的」页完成。
+3. `validated AND error_count>0` 的坏批次在 B83 落地前仍会反复出现（清理脚本兜底）。
+4. 学科自动识别未接线 → 学科目前靠建页时手选 + 公共库种子，未从题面推断。
