@@ -133,10 +133,16 @@ public class AuthService {
             throw new GleanException(ErrorCode.UNAUTHENTICATED);
         }
         return new MeResponse(user.getId(), user.getUsername(), user.getDisplayName(),
-                parseJson(user.getProfile()), user.getProfileCompleted(), user.getCreatedAt());
+                parseJson(user.getProfile()), user.getProfileCompleted(), user.getCreatedAt(),
+                normalizeRole(user.getRole()));
     }
 
     // ------------------------------------------------------------------ 内部
+
+    /** A113：role 读库，缺失/异常一律回落 USER（值域只有 USER/ADMIN）。 */
+    private static String normalizeRole(String raw) {
+        return "ADMIN".equalsIgnoreCase(raw) ? "ADMIN" : "USER";
+    }
 
     private AppUser findByUsername(String username) {
         String lowered = username.toLowerCase(Locale.ROOT);

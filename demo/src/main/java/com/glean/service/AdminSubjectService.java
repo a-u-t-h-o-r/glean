@@ -86,7 +86,13 @@ public class AdminSubjectService {
                     Map.of("fields", Map.of("into", "不能并入自身")));
         }
         load(code);
-        load(target);
+        Subject targetSubject = load(target);
+        // 契约 v1.26：并入目标必须 ACTIVE，否则 GLEAN-2009（避免把历史题改到已停用的 code 上）
+        if (!"ACTIVE".equals(targetSubject.getStatus())) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "并入目标 " + target + " 当前状态为 " + targetSubject.getStatus()
+                            + "，仅可并入 ACTIVE 学科"));
+        }
 
         long questions = jdbc.update("UPDATE question SET subject = ? WHERE subject = ?", target, code);
         long sediments = jdbc.update("UPDATE sediment SET subject = ? WHERE subject = ?", target, code);

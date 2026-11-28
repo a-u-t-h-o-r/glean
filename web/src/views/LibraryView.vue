@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import { getLibraryTree } from '@/api/library'
 import { getPublicKnowledgePoint, listPublicKnowledgePoints } from '@/api/public'
 import { ApiError } from '@/api/request'
+import { useAdminStore } from '@/stores/admin'
 import { COPY } from '@/utils/copy'
 import type {
   LibraryNode,
@@ -29,6 +30,13 @@ const publicDetail = ref<PublicKnowledgePointDetail | null>(null)
 const nodes = computed<LibraryNode[]>(() => tree.value?.nodes ?? [])
 const unmountedCount = computed(() => tree.value?.unmountedCount ?? 0)
 const hasNodes = computed(() => nodes.value.length > 0)
+
+/**
+ * B71：公共库页签与 `/api/public/**` 都只对管理员开放（后端 A108 已把该族收紧为 ADMIN）。
+ * A113（`me.role`）未落前用 stores/admin.ts 的能力探测；登录页通常已探测过，这里只在 unknown 时补一次。
+ */
+const admin = useAdminStore()
+const isAdmin = computed(() => admin.isAdmin)
 
 const padded = (children: LibraryNode[], level: number): LibraryNode[] =>
   children.map((child) => ({ ...child, children: padded(child.children ?? [], level + 1) }))
@@ -68,6 +76,8 @@ function switchSubject(next: Subject): void {
 const PUBLIC_PAGE_SIZE = 100
 
 async function loadPublic(): Promise<void> {
+  // B71：非管理员既看不到页签，也不许在后台偷偷发请求（/api/public/** 已收紧为 ADMIN 专用）
+  if (!admin.isAdmin) return
   publicLoading.value = true
   publicError.value = null
   try {
@@ -111,9 +121,22 @@ async function openPublicDetail(knowledgePointId: number): Promise<void> {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   void load()
-  void loadPublic()
+  // B71：登录页通常已探测过能力；只有在 unknown（例如直接刷新 /library）时补一次，
+  // 拿到 denied 后不再重试，因此这条路径不会产生 403 请求。
+  if (admin.capability === 'unknown') await admin.ensure()
+  if (admin.isAdmin) void loadPublic()
+  else tab.value = 'mine'
+})
+
+watch(tab, (next) => {
+  if (next !== 'public') return
+  if (!admin.isAdmin) {
+    tab.value = 'mine'
+    return
+  }
+  if (publicList.value.length === 0 && !publicLoading.value) void loadPublic()
 })
 </script>
 
@@ -167,7 +190,7 @@ onMounted(() => {
         </div>
       </el-tab-pane>
 
-      <el-tab-pane :label="COPY.library.publicTab" name="public">
+      <el-tab-pane v-if="isAdmin" :label="COPY.library.publicTab" name="public">
         <p class="library-intro">{{ COPY.library.publicIntro }}</p>
 
         <el-alert
