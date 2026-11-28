@@ -1,6 +1,6 @@
 # 待办 023 —— round-026 四份交付核实结论 + 下一轮派发
 
-- 版本：v1.0（2026-11-28）
+- 版本：**v1.1**（2026-11-28 20:05）——较 v1.0：所有者三件拍板已落 §4；§3.1（B71）派发细化到**代码行与验收证据**
 - 核实对象：`docs/refactor-consolidated-impl-001.md`（B76/B77）、`docs/refactor-consolidated-impl-002.md`（B60 + 阻塞取证）、`docs/refactor-consolidated-impl-003.md`（B78）、`docs/backend-refactor-consolidated-001-impl-001.md`（A106/A107/A108/A96/A109）
 - 契约现状：**`docs/api-spec.md` v1.26**（本轮把 admin 章节补进契约，见 §0 结论 3）
 - 核实方式：读代码行 + 查库 + **自己跑测试**，不采信交付方自述
@@ -77,18 +77,22 @@
 
 ## 3. 前端待办
 
-### 3.1 B71（最高优先，当前唯一用户可见故障）
+### 3.1 B71（**本轮立刻做**；所有者 2026-11-28 20:00 拍板）
 
-**现象**：A108 把 `/api/public/**` 收紧为仅 ADMIN，但主站「个人库 → 公共库」页签仍对所有用户可见（B21 时代实现）→ **普通用户点进去就是 403**。后端交付文档 §3 也明确写了「前端影响：普通用户的公共库页签必须去掉或降级」。
+**现象（已核到代码行）**：A108 把 `/api/public/**` 收紧为仅 ADMIN（`demo/src/main/java/com/glean/config/SecurityConfig.java:58`），但主站入口还在：`web/src/views/LibraryView.vue:132` 的 `el-tabs` 里写死了第二个页签 `:170 <el-tab-pane :label="COPY.library.publicTab" name="public">`，切过去就调 `web/src/api/public.ts` 的 `listPublicKnowledgePoints` → 普通用户拿到 **403 `GLEAN-1006`**。
+**先纠正一个前提**：这是**页签**不是路由——主站**没有** `/library/public`（侧栏只有 `web/src/layouts/AppSidebar.vue:27` 的 `/library`）。所以**不需要做路由重定向**，别为此新造路由。
 
-**要做**（最小修复，不扩范围）：
-- 非管理员**不渲染**该页签（`me.role === 'ADMIN'` 才显示；A113 未落前可沿用 `stores/admin.ts` 的 `capability`）；
-- 直链 `/library/public`（或现路由）被普通用户访问 → 重定向回个人库，并给一次 `ElMessage` 说明「公共库已移至管理台」，不要弹红色错误。
+**改法（三处，不许扩散）**：
+1. `web/src/views/LibraryView.vue:170` 的 `el-tab-pane` 加 `v-if`，条件＝管理员。判定源：A113 落地后优先用 `GET /api/auth/me` 的 `role === 'ADMIN'`；**当前 A113 未落**，用 `web/src/stores/admin.ts:18` 的 `capability`（`:24` `isAdmin`、`:32` `ensure()`）。仅当 `capability === 'unknown'` 时 `await admin.ensure()` 一次——正常从登录页进来时 `web/src/views/LoginView.vue:56` 已探测过，不会新增请求。
+2. `web/src/views/LibraryView.vue:22` 的 `tab`（本地 ref，默认 `'mine'`）加守卫：`tab === 'public'` 且非管理员 → 强制回 `'mine'`。`:116` 的 `void loadPublic()` 必须一起受保护，否则「页签藏了但请求照发」，验收第 1 条就过不了。
+3. **不要删** `web/src/utils/copy.ts:285` 的 `publicTab` 文案（管理台与后续复用还要它）。
 
-**验收判据**：
-1. 普通用户登录 → 侧栏/页签里**没有**「公共库」，`document.body.innerText` 不含「公共库」；
-2. 直接输 URL 访问 → 落到个人库，无 4xx 请求、无页面异常；
-3. `admin_demo` 登录 → 管理台 `/admin/public-questions` 正常，主站不重复出现公共库入口。
+**验收判据（三条，每条都要给证据）**：
+1. 普通用户登录 → `http://localhost:5173/library` 页签栏**只有一个**「个人库」，`document.body.innerText` **不含** `公共库`；**Network 里 `/api/public/` 请求数 = 0**（藏起来但后台照拉，不算通过）。
+2. `admin_demo / admin12345` 登录 → `/library` 两个页签都在、公共库能列出知识点（`GET /api/public/knowledge-points` 200）；`/admin/public-questions` 仍正常，主站与管理台**不重复**出现两个「公共库」入口。
+3. 直接刷新 `/library`（不经过登录跳转）后仍满足第 1 条，且**不产生 403 请求**（`capability==='unknown'` 时 ensure 一次，得 `denied` 后不再重试）。
+
+**不许做**：不许改 `web/src/api/public.ts` 的函数签名；不许给普通用户兜底成「空列表假装没有内容」（403 是设计，不是缺数据）；不许为此改后端。
 
 ### 3.2 B77 真数据复跑（不是新功能，是补验收）
 
@@ -113,15 +117,22 @@
 
 ---
 
-## 4. 请所有者拍板的三件事
+## 4. 所有者已拍板（2026-11-28 20:00，原文照录并落为执行口径）
 
-1. **B71 是否立刻做？** 普通用户点「公共库」现在吃 403，属于我这轮核实发现的唯一**线上可感知**缺陷。我建议立刻做（约 0.3 人日，不动后端）。
-2. **学科种子要不要补到 10 项？** 现在只有 `MATH`/`NETWORK`。包 E（学科自动识别）之前，只有 2 项意味着题目全挤在两个学科里；`docs/subject-open-vocab-001.md` 原设计是 10 项种子。要么现在补（纯数据，一次 SQL），要么明确「等包 E 一起做」。
-3. **5173 前端谁起？** 现在 5173 是 DOWN 的（vite 没了），8080 是别人的实例但健康 `UP`。要我起就说一声（我用 full-access 在 `web` 下 `npm run dev`，之后只能走 `http://localhost:5173`）。
+| # | 决议 | 落地口径 |
+|---|---|---|
+| 1 | **B71 立刻做**（「B71立刻做」） | 见 §3.1，前端**本轮就做**，不排到下轮；验收三条判据不许打折 |
+| 2 | **学科种子不补**（「学科种子不用补，一会等我有空去验收管理页后再进行补充」） | 保持库里现有 `MATH`/`NETWORK` 两项；**补种子的时机由所有者验收 `/admin` 学科页之后决定**，任何人不得擅自加——包括「顺手补一条 SQL」 |
+| 3 | **5173 不用起**（「5173你不用管，现在不需要起」） | 前端验证由所有者自己安排；后端 8080 仍是 pid 13772 那个实例，**不要重启、不要换端口** |
+
+**给两端的边界（避免执行时越界）**：
+- 前端：只改 B71 相关的**页签渲染 + 管理员判定 + 请求守卫**，**不许新造路由**（`/library/public` 本来就不存在），**不许顺手改公共库列表接口**（它现在是 ADMIN 专用，普通用户本就不该调到）。
+- 后端：本轮**没有**新任务；学科词表种子、导入端点（A110–A112）都等所有者发话。
+- 若 B71 做的时候发现 `/api/auth/me` 还没有 `role`（A113 未落），就先用 `stores/admin.ts` 的 `capability` 判定，**不要**为此自己造新接口。
 
 ---
 
 ## 5. 一句话给两端
 
 - **后端**：只做 A113（`me.role`），再做 A110–A112；admin 七端点已进契约，按 §5.10 对齐即可，**别再改字段名**。
-- **前端**：先做 B71（隐藏公共库页签），再用 `admin_demo` 复跑 B77 真数据；B58 系/B72 系继续等契约，**不要自造 `text`/`short_answer`/`origin`/`me/stats`**。
+- **前端**：本轮**只有 B71 一件事**（隐藏公共库页签 + 守卫请求），验收必须带「Network 里 `/api/public/` 请求数 = 0」的证据；做完再用 `admin_demo` 复跑 B77 真数据；B58 系/B72 系继续等契约，**不要自造 `text`/`short_answer`/`origin`/`me/stats`**。
