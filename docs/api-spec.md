@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.27**（2026-11-28）
+> 版本：**v1.28**（2026-11-28）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -8,7 +8,7 @@
 
 ## 0. 必读摘要（先读这 30 行）
 
-1. 本文档定义 **22 张表、65 个端点、6 个 SSE 事件（另有 1 条心跳注释）、40 个错误码**。
+1. 本文档定义 **22 张表、65 个端点、6 个 SSE 事件（另有 1 条心跳注释）、42 个错误码**。
 2. 两类角色：**注册用户**（`Authorization: Bearer`）、**管理员**（同上 + `role=ADMIN`，仅可访问 `/api/admin/**`）。**匿名只可访问 `/api/auth/*` 与健康检查**——2026-11-28 取消「未登录访客」；**v1.26 起 `/api/public/**` 已收紧为仅管理员可读**（见 §5.8 与铁律 6）。
 3. 三种任务态：**解题态**（发题→拆题→逐题求解）、**维护态**（待定区→确认/修正→归档）、**复习态**（清单→会话→回写掌握度）。
 4. 一页多题是**一等公民**：`POST /api/pages` 返回 `questions[]`，前端按 `orderIndex` 串行逐题调 SSE。
@@ -1165,8 +1165,8 @@ queued → running → done
   - **没有 `options_md` 列**（v1.27 口径）：选择题的选项从 `stem_md` 里提取字母；`answer` 必须写成 `选 X：<选项原文逐字>`，`X` 必须在提取到的选项内
   - `answer` 的别名 `final_answer` 也接受（兼容早期文档写法）
 - 响应 `200`：
-  `{ "batchId": 9, "filename": "a.csv", "sha256": "…", "totalRows": 2, "summary": { "new": 2, "update": 0, "skip": 0, "error": 0 }, "rows": [{ "lineNo": 2, "action": "insert", "kpCode": "MATH.CALC", "questionId": null, "message": null }], "status": "validated", "appliedAt": null, "reused": false }`
-- 特有错误：`GLEAN-1002`（`file` 缺失或为空）、`GLEAN-2009`（文件 >5 MB 或数据行 >2000，见下方语义告示）
+  `{ "batchId": 9, "filename": "a.csv", "sha256": "…", "totalRows": 2, "summary": { "new": 2, "update": 0, "unchanged": 0, "conflict": 0, "error": 0 }, "rows": [{ "lineNo": 2, "action": "insert", "kpCode": "MATH.CALC", "questionId": null, "message": null }], "status": "validated", "appliedAt": null, "reused": false }`
+- 特有错误：`GLEAN-1002`（`file` 缺失或为空）、`GLEAN-2010`（文件 >5 MB 或数据行 >2000，`details.reason` 给出实际字节数/行数）
 - 说明：**预检不写公共库**，只写 §3.21/§3.22 两张审计表；`reused=true` 表示同 `sha256` 已存在 `applied` 批次，此时返回**旧批次**而不新建。
 
 #### `POST /api/admin/public-questions/import`
@@ -1175,7 +1175,7 @@ queued → running → done
 - 请求：`{ "batchId": 9 }`（`batchId` 必填；缺失 → `GLEAN-1002`）
 - 响应 `200`：`{ "batchId": 9, "status": "applied", "inserted": 2, "updated": 0, "skipped": 0, "errors": 0, "appliedAt": "2026-11-28T20:18:00+08:00" }`
 - 幂等：请求的批次已是 `applied` → 返回它本身且计数**全零**（不重复写库）；同 `sha256` 已有别的 `applied` 批次 → 返回**那个**批次。**前端必须以响应里的 `batchId` 为准**，它可能不等于请求值。
-- 特有错误：`GLEAN-2006`（批次不存在）、`GLEAN-2009`（批次状态不是 `validated`；或 `error_count > 0`，需先修 CSV 再重新预检）
+- 特有错误：`GLEAN-2006`（批次不存在）、`GLEAN-2011`（批次状态不是 `validated`；或 `error_count > 0`，需先修 CSV 再重新预检）
 - 说明：**单事务**，任一行失败整批回滚、批次保持 `validated`，所以没有「部分成功」。
 
 #### `POST /api/admin/public-questions/import/{batchId}/rollback`
@@ -1183,10 +1183,14 @@ queued → running → done
 - 鉴权：管理员（ADMIN）
 - 请求：查询参数 `force`（`true` / `false`，默认 `false`）
 - 响应 `200`：`{ "batchId": 9, "status": "rolled_back", "deleted": 2, "deactivated": 0, "restored": 0, "partial": false }`
-- 特有错误：`GLEAN-2006`（批次不存在）、`GLEAN-2009`（批次状态不是 `applied`；或已应用超过 24 小时且未带 `force=true`）
+- 特有错误：`GLEAN-2006`（批次不存在）、`GLEAN-2011`（批次状态不是 `applied`；或已应用超过 24 小时且未带 `force=true`）
 - 说明：按 `after_jsonb` 反向恢复；`partial=true` 表示期间有沉淀正文引用过这些题（标记 `[公共题#{id}]`），此时**只把被引用的题置 `is_active=false`**，不物理删除。
 
-> **语义告示（v1.27 遗留，已派发 A114）**：导入的「文件过大 / 批次状态不对」**当前复用 `GLEAN-2009`**，而它的 message 是「拆分或框选参数非法」，在管理台语义不贴。已派发 **A114**：新增 `GLEAN-2010`（导入文件或行内容非法，400）与 `GLEAN-2011`（导入批次状态不允许，409）；批准后在 v1.28 收编。在此之前，前端请显示 **`details.reason`**，不要显示 `message`。
+> **`summary` 语义（v1.28 校正）**：`summary` 是**五键** `{new, update, unchanged, conflict, error}`。`unchanged` ＝ 内容完全相同的跳过行；`conflict` ＝ 库内已是 `verified`、CSV 却要降级的行；**`error` 不含 `conflict`**（两者分别计数），而 §3.21 的 `error_count` **含** `conflict`（`error + conflict`）。
+>
+> **`rows[].action` 只有四值**：`insert` / `update` / `skip` / `error`；`conflict` 行落库时以 `action='error'` 记录，原因写在 `message`。
+>
+> **CSV 单元格校验（预检即执行，后端 `PublicImportService`）**：`knowledge_point_code` 必须存在、`is_active=true` 且 `level=3`；`subject` 若给出须与知识点一致；`stem_md` 10–2000 字且**禁止出现** `\(` `\)` `\[` `\]`；`solution_md` ≥40 字；`answer` 必填（选择题须写成 `选 X：<选项原文逐字>`，`X` 必须在题面提取到的选项内）；`method_md` ≤300、`pitfalls_md` ≤120、`difficulty` ∈ 1–5；`provenance` 必须是 JSON 且**五键齐全**（`url`/`page`/`year` 可为 `null`，`source` 与 `verifiedBy` 必填）、`verifiedBy ∈ {pending, assumed, verified}`；库内已是 `verified` 而 CSV 降级 → `conflict`；同一知识点下题干 `md5` 重复 → `error`。
 
 ---
 
@@ -1361,6 +1365,8 @@ data: {"messageId":401,"usage":{"tokensIn":1200,"tokensOut":380},"jobId":77}
 | `GLEAN-2007` | 409 | 幂等键冲突 | 换新 `Idempotency-Key` 重试一次 |
 | `GLEAN-2008` | 409 | 合并非法（跨页/同 id/含已解答题未确认） | 提示具体原因，弹二次确认 |
 | `GLEAN-2009` | 400 | 拆分/框选参数非法，或框选区域无法识别（此时 `details.reason` 给可操作提示，如「无法识别框选区域，请手动输入题面」） | 提示重选区域；带 `stemMd` 重发可绕过 |
+| `GLEAN-2010` | 400 | 导入文件或内容非法（>5 MB、>2000 行、CSV 结构不可解析） | 按 `details.reason` 改文件后重新预检 |
+| `GLEAN-2011` | 409 | 导入批次状态不允许该操作（error/conflict 未修就要执行、非 `applied` 想回滚、超 24 小时未带 `force=true`） | 先改 CSV 重新预检；回滚超 24 小时带 `?force=true` |
 
 #### 7.2.1 `detectNote` 固定文案（逐字固定，前端原文直出）
 
@@ -1546,6 +1552,7 @@ mock/
 
 
 | v1.27 | 2026-11-28 | **公共库 CSV 导入入契约**（核实 `docs/backend-admin-import-001.md`、`docs/agent-todos-023-impl-001/002.md` 三份交付，并自查代码/库/测试）：① 新增 **§3.21 `public_import_batch`、§3.22 `public_import_row`**（导入批次与逐行留痕，`before/after` 快照支持回滚）——表数 20 → **22**；② §5.10 增**导入三端点**（`import/preview` multipart、`import`、`import/{batchId}/rollback`），管理台端点 7 → **10**，端点总数 62 → **65**；③ **A113 已落地**：§5.1 `role` 由「实现未返回」改为「已返回」（`MeResponse` 第七键，读库）；④ CSV 口径澄清：真实文件**无 `options_md` 列**，选择题校验＝「从 `stem_md` 提取选项字母 + `answer` 必须写成 `选 X：<选项原文逐字>`」，`final_answer` 作为 `answer` 别名接受；⑤ 幂等与状态机写明：`apply` 对已 `applied` 批次返回全零计数、同 `sha256` 复用旧批次（前端以响应 `batchId` 为准）、`rollback` 仅 `applied` 可回滚且超 24 小时需 `?force=true`、回滚遇沉淀引用时置 `is_active=false` 而非物理删；⑥ **遗留语义告示**：导入的「文件过大 / 批次状态不对」当前复用 `GLEAN-2009`（message 为「拆分或框选参数非法」，语义不贴），已派发 **A114** 新增 `GLEAN-2010`/`GLEAN-2011`，批准后 v1.28 收编，在此之前前端显示 `details.reason`。**本版不含**：`page.source=TEXT`、文本建页入参、`question.short_answer`（对话式，顺延 v1.28）；`card.origin`、`GET /api/me/stats`（v1.29）；学科自动识别接线与 `GET /api/meta/subjects`（v1.30） | B、C 同步升 v1.27 |
+| v1.28 | 2026-11-28 | **导入错误码自立门户 + `summary` 形状校正**（核实 `docs/backend-todos-024-impl-001.md`、`docs/agent-todos-024-impl-001.md`，并自查代码行/库/测试）：① 新增 **`GLEAN-2010 IMPORT_INVALID`（400）** 与 **`GLEAN-2011 IMPORT_STATE_INVALID`（409）**，`PublicImportService` 六处 `SPLIT_CROP_INVALID` 全部替换（复查该文件 **0 残留**，crop/split 的 2009 用途一处未动）；错误码 40 → **42**；② **§5.10 导入 `summary` 校正为五键 `{new, update, unchanged, conflict, error}`**——v1.27 写成四键 `{new, update, skip, error}` 是**我的错**（照抄交付文档未核代码），并写明 `summary.error` 不含 `conflict`、而库内 `error_count` 含 `conflict`；③ §5.10 补「CSV 单元格校验」清单（`stem_md` 10–2000 且禁 `\(`/`\[`、`solution_md` ≥40、`provenance` 五键、`verifiedBy` 三值、`verified` 降级即 `conflict`、同知识点题干去重）；④ 三处「特有错误」由 `GLEAN-2009` 改为 2010/2011，v1.27 的「语义告示」段落撤销。**本版不含**：`page.source=TEXT`/`question.short_answer`（对话式 v1.29）、`card.origin`/`GET /api/me/stats`（v1.30）、学科自动识别接线（v1.31）、5 MB / 2000 行额度放宽（A116 待裁决） | B、C 同步升 v1.28 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

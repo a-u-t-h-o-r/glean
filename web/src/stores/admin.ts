@@ -4,13 +4,14 @@ import { getAdminStats, isForbidden, type AdminStats } from '@/api/admin'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 管理台能力探测与看板数据。
+ * 管理台能力判定与看板数据。
  *
- * 为什么要「探测」而不是读 `me.role`：`app_user.role` 落在 api-spec v1.28，
- * 当前后端没有该字段（`Me` 里 role 是可选的）。所以：
- *  1. 如果 `me.role === 'ADMIN'` → 直接判定为管理员；
- *  2. 否则用一次 `GET /api/admin/stats` 探测：403 → 非管理员、200 → 管理员；
- *  3. 其它错误（网络/500）→ 视为「未知」，不缓存，下次再试。
+ * `app_user.role` 自 api-spec **v1.26** 起就在 `GET /api/auth/me` 返回（A113），
+ * 所以正常路径**不需要任何额外请求**：
+ *  1. `me.role` 有值 → 直接定性（`ADMIN` → admin，其它 → denied）；
+ *  2. 只有「还没拿到 `me`」才保持 `unknown`，此时用一次 `GET /api/admin/stats` 兜底探测；
+ *     403 → denied、200 → admin；
+ *  3. 探测遇到其它错误（网络/500）→ 继续 `unknown`，不缓存错误结论。
  */
 export type AdminCapability = 'unknown' | 'admin' | 'denied'
 
@@ -34,8 +35,10 @@ export const useAdminStore = defineStore('admin', () => {
     if (probing) return probing
     const auth = useAuthStore()
     const role = auth.me?.role ?? null
-    if (role === 'ADMIN') {
-      capability.value = 'admin'
+    // B79：role 有值就定性（USER 也是结论，直接 denied），只有「还没拿到 me」才去探测，
+    // 否则普通用户每次硬刷新都会白吃一次 403。
+    if (role) {
+      capability.value = role === 'ADMIN' ? 'admin' : 'denied'
       return capability.value
     }
     probing = (async (): Promise<AdminCapability> => {

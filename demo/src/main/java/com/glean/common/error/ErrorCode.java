@@ -28,6 +28,10 @@ public enum ErrorCode {
     IDEMPOTENCY_CONFLICT("GLEAN-2007", HttpStatus.CONFLICT, "幂等键冲突"),
     MERGE_INVALID("GLEAN-2008", HttpStatus.CONFLICT, "合并非法"),
     SPLIT_CROP_INVALID("GLEAN-2009", HttpStatus.BAD_REQUEST, "拆分或框选参数非法"),
+    /** A114：导入文件或行内容非法（超过 5 MB / 超过 2000 行 / CSV 结构不可解析）。 */
+    IMPORT_INVALID("GLEAN-2010", HttpStatus.BAD_REQUEST, "导入文件或内容非法"),
+    /** A114：批次状态不允许该操作（含 error 不能 apply、非 applied 不能 rollback、超 24h 未 force）。 */
+    IMPORT_STATE_INVALID("GLEAN-2011", HttpStatus.CONFLICT, "批次状态不允许该操作"),
 
     // ---------------------------------------------------------- 3xxx 会话与求解
     SESSION_NOT_FOUND("GLEAN-3001", HttpStatus.NOT_FOUND, "会话不存在"),

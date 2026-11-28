@@ -64,7 +64,7 @@ public class PublicImportService {
             throw invalid("file", "文件为空");
         }
         if (content.length > MAX_BYTES) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_INVALID,
                     Map.of("reason", "文件超过 5 MB（实际 " + content.length + " 字节）"));
         }
         String text = new String(content, StandardCharsets.UTF_8).replace("\uFEFF", "");
@@ -80,7 +80,7 @@ public class PublicImportService {
             throw invalid("file", "除表头外没有数据行");
         }
         if (rows.size() > MAX_ROWS) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_INVALID,
                     Map.of("reason", "行数超过 2000（实际 " + rows.size() + "）"));
         }
 
@@ -116,11 +116,11 @@ public class PublicImportService {
                     ts(batch.get("applied_at")));
         }
         if (!"validated".equals(status)) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_STATE_INVALID,
                     Map.of("reason", "批次状态为 " + status + "，只有 validated 可执行"));
         }
         if (errorCount > 0) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_STATE_INVALID,
                     Map.of("reason", "批次仍有 " + errorCount + " 条 error/conflict 行，请修 CSV 后重新预检"));
         }
         Map<String, Object> alreadyApplied = findAppliedBySha(sha);
@@ -177,12 +177,12 @@ public class PublicImportService {
         Map<String, Object> batch = loadBatch(batchId);
         String status = (String) batch.get("status");
         if (!"applied".equals(status)) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_STATE_INVALID,
                     Map.of("reason", "批次状态为 " + status + "，只有 applied 可回滚"));
         }
         OffsetDateTime appliedAt = ts(batch.get("applied_at"));
         if (!force && appliedAt != null && appliedAt.isBefore(OffsetDateTime.now().minusHours(24))) {
-            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+            throw new GleanException(ErrorCode.IMPORT_STATE_INVALID,
                     Map.of("reason", "批次已应用超过 24 小时，回滚需显式 ?force=true"));
         }
 

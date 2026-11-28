@@ -125,3 +125,107 @@ export function patchAdminPublicQuestion(
     body: JSON.stringify({ isActive }),
   })
 }
+
+/**
+ * 导入向导（api-spec **v1.27 §5.10** 三端点，A110–A112 已落地）。
+ *
+ * 语义要点：
+ *  - `preview` 只写审计表，**不动公共库**；同 `sha256` 已有 `applied` 批次时 `reused=true` 并返回旧批次；
+ *  - `apply` 单事务，**必须以响应里的 `batchId` 为准**（同 `sha256` 会复用旧批次，可能不等于请求值）；
+ *  - `rollback` 只对 `applied` 生效，超过 24 小时需 `force=true`；
+ *    `partial=true` 表示期间有沉淀引用过这些题，此时是**停用**而不是物理删除。
+ */
+export interface AdminImportSummary {
+  new: number
+  update: number
+  /**
+   * 契约（api-spec §5.10 示例）写的是 `skip`，但后端当前返回的是 `unchanged` + `conflict`
+   * （`error` 是否已含 conflict 亦不一致）——先按「都可选」读取，见 CONTRACT-ISSUE ci-import-summary-keys。
+   */
+  skip?: number
+  unchanged?: number
+  conflict?: number
+  error: number
+}
+
+export interface AdminImportRow {
+  lineNo: number
+  action: string
+  kpCode: string | null
+  questionId: number | null
+  message: string | null
+}
+
+export interface AdminImportPreview {
+  batchId: number
+  filename: string
+  sha256: string
+  totalRows: number
+  summary: AdminImportSummary
+  rows: AdminImportRow[]
+  status: string
+  appliedAt: string | null
+  reused: boolean
+}
+
+export interface AdminImportApply {
+  batchId: number
+  status: string
+  inserted: number
+  updated: number
+  skipped: number
+  errors: number
+  appliedAt: string | null
+}
+
+export interface AdminImportRollback {
+  batchId: number
+  status: string
+  deleted: number
+  deactivated: number
+  restored: number
+  partial: boolean
+}
+
+/** `POST /api/admin/public-questions/import/preview`：multipart，字段名固定 `file` */
+export function previewAdminImport(file: File): Promise<AdminImportPreview> {
+  const body = new FormData()
+  body.append('file', file)
+  return apiFetch<AdminImportPreview>('/admin/public-questions/import/preview', {
+    method: 'POST',
+    body,
+  })
+}
+
+/** `POST /api/admin/public-questions/import` */
+export function applyAdminImport(batchId: number): Promise<AdminImportApply> {
+  return apiFetch<AdminImportApply>('/admin/public-questions/import', {
+    method: 'POST',
+    body: JSON.stringify({ batchId }),
+  })
+}
+
+/** `POST /api/admin/public-questions/import/{batchId}/rollback`；超 24h 需 force=true */
+export function rollbackAdminImport(
+  batchId: number,
+  force = false,
+): Promise<AdminImportRollback> {
+  const query = force ? '?force=true' : ''
+  return apiFetch<AdminImportRollback>(
+    `/admin/public-questions/import/${batchId}/rollback${query}`,
+    { method: 'POST' },
+  )
+}
+
+/**
+ * 导入相关错误优先显示 `details.reason`（A114 未落时后端把导入错误复用 `GLEAN-2009`，
+ * 它的 `message` 是「拆分或框选参数非法」，在管理台语义不贴）。
+ */
+export function importErrorText(cause: unknown): string {
+  if (cause instanceof ApiError) {
+    const reason = cause.details?.reason
+    if (typeof reason === 'string' && reason.length > 0) return reason
+    return cause.message
+  }
+  return cause instanceof Error ? cause.message : ''
+}
