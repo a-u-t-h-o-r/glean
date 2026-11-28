@@ -1,0 +1,31 @@
+# ---- 构建产物（可重建，不入库）----
+demo/target/
+demo/web-dist/
+web/dist/
+web/node_modules/
+demo/.mvn-home/
+
+# ---- 临时文件与日志 ----
+demo/.tmp/
+web/.tmp/
+.tmp/
+.tmp-browser/
+.npm-cache/
+node_modules/
+*.log
+
+# ---- 运行数据（原图、备份）----
+data/
+demo/backup/
+
+# ---- 本地环境与 IDE ----
+web/.env.local
+.env
+.idea/
+*.iml
+.dsh-project-memory/
+
+# ---- 系统杂项 ----
+Thumbs.db
+.DS_Store
+desktop.ini

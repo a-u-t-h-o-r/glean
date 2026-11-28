@@ -1,0 +1,341 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import MarkdownView from '@/components/MarkdownView.vue'
+import MethodRefsLine from '@/components/MethodRefsLine.vue'
+import { getQuestion, retryQuestion, skipQuestion, streamSolve } from '@/api/questions'
+import { listMessages } from '@/api/sessions'
+import { ApiError } from '@/api/request'
+import type { Question, SessionMessage, SolveStage } from '@/api/types'
+import { COPY } from '@/utils/copy'
+
+const props = defineProps<{ questionId: string }>()
+
+const router = useRouter()
+
+const question = ref<Question | null>(null)
+const messages = ref<SessionMessage[]>([])
+const loading = ref(true)
+const loadError = ref<string | null>(null)
+
+const solving = ref(false)
+const streaming = ref('')
+const stage = ref<SolveStage | null>(null)
+const solveError = ref<{ code: string; message: string } | null>(null)
+let abort: AbortController | null = null
+
+const questionId = computed(() => Number(props.questionId))
+
+const answers = computed(() =>
+  messages.value.filter((item) => item.role === 'ASSISTANT' && item.contentMd),
+)
+
+const stateLabel = computed(() => {
+  switch (question.value?.solveState) {
+    case 'done':
+      return COPY.workbench.stateDone
+    case 'running':
+      return COPY.workbench.stateRunning
+    case 'failed':
+      return COPY.workbench.stateFailed
+    case 'skipped':
+      return COPY.workbench.stateSkipped
+    case 'invalid':
+      return COPY.workbench.stateInvalid
+    default:
+      return COPY.workbench.statePending
+  }
+})
+
+const stateTagType = computed(() => {
+  switch (question.value?.solveState) {
+    case 'done':
+      return 'success'
+    case 'failed':
+      return 'danger'
+    case 'skipped':
+      return 'info'
+    case 'invalid':
+      return 'warning'
+    case 'running':
+      return 'warning'
+    default:
+      return 'primary'
+  }
+})
+
+/** api-spec v1.16：`invalid` 不能直接解（重跑同一道残题只会再判一次无效） */
+const isInvalid = computed(() => question.value?.solveState === 'invalid')
+
+const canSolve = computed(
+  () =>
+    !solving.value &&
+    question.value !== null &&
+    question.value.solveState !== 'running' &&
+    question.value.solveState !== 'invalid',
+)
+
+const stageLabel = computed(() => {
+  switch (stage.value) {
+    case 'retrieving':
+      return COPY.solve.stageRetrieving
+    case 'solving':
+      return COPY.solve.stageSolving
+    case 'selfcheck':
+      return COPY.solve.stageSelfcheck
+    default:
+      return ''
+  }
+})
+
+async function loadMessages(sessionId: number | null): Promise<void> {
+  if (sessionId === null) {
+    messages.value = []
+    return
+  }
+  try {
+    const page = await listMessages(sessionId, { size: 50 })
+    messages.value = page.items
+  } catch (cause) {
+    // 历史消息拉不到不影响看题干与错误信息，给一行提示即可
+    if (cause instanceof ApiError) solveError.value = { code: cause.code, message: cause.message }
+  }
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  loadError.value = null
+  try {
+    const next = await getQuestion(questionId.value)
+    question.value = next
+    await loadMessages(next.latestSessionId)
+  } catch (cause) {
+    loadError.value = cause instanceof ApiError ? cause.message : COPY.solve.loadFailed
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+})
+
+onBeforeUnmount(() => {
+  abort?.abort()
+})
+
+async function startSolve(): Promise<void> {
+  const current = question.value
+  if (!current || solving.value) return
+  solving.value = true
+  solveError.value = null
+  streaming.value = ''
+  stage.value = null
+  abort = new AbortController()
+  try {
+    let sessionId = current.latestSessionId ?? undefined
+    if (current.solveState === 'done') {
+      // 已解完的题要重新求解，契约要求先 retry（GLEAN-3002，api-spec §7.3）
+      const retried = await retryQuestion(current.id)
+      sessionId = retried.sessionId
+    }
+    await streamSolve(
+      current.id,
+      { subject: current.subject, style: 'step_by_step', sessionId },
+      {
+        onStatus: (payload) => {
+          stage.value = payload.stage
+        },
+        onDelta: (payload) => {
+          streaming.value += payload.text
+        },
+        onDone: () => {
+          streaming.value = ''
+          void load()
+        },
+        onError: (payload) => {
+          solveError.value = { code: payload.code, message: payload.message }
+        },
+      },
+      { signal: abort.signal },
+    )
+  } catch (cause) {
+    if (cause instanceof ApiError) {
+      solveError.value = { code: cause.code, message: cause.message }
+    } else if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+      solveError.value = { code: 'GLEAN-3008', message: COPY.solve.streamBroken }
+    }
+  } finally {
+    solving.value = false
+    stage.value = null
+    streaming.value = ''
+    if (question.value) void load()
+  }
+}
+
+function backToWorkbench(): void {
+  void router.push('/workbench')
+}
+
+/** 作废题的第二条出路：skip 对 invalid 是幂等成功（api-spec v1.16 §5.2） */
+const skipping = ref(false)
+
+async function giveUp(): Promise<void> {
+  if (!question.value || skipping.value) return
+  skipping.value = true
+  try {
+    await skipQuestion(question.value.id)
+    await load()
+  } catch (cause) {
+    solveError.value =
+      cause instanceof ApiError
+        ? { code: cause.code, message: cause.message }
+        : { code: 'GLEAN-9002', message: COPY.solve.failed }
+  } finally {
+    skipping.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="glean-page solve-page">
+    <div class="solve-head">
+      <h1 class="glean-h1" tabindex="-1">
+        {{ COPY.solve.questionTitlePrefix }}
+        <span v-if="question">#{{ question.orderIndex }}</span>
+      </h1>
+      <div class="solve-head__meta">
+        <el-tag v-if="question" size="small" effect="plain">{{ question.subject }}</el-tag>
+        <el-tag size="small" :type="stateTagType">{{ stateLabel }}</el-tag>
+        <el-button v-if="canSolve" size="small" type="primary" @click="startSolve">
+          {{ COPY.solve.startSolve }}
+        </el-button>
+      </div>
+    </div>
+
+    <div v-if="loading" class="glean-card solve-note">{{ COPY.common.loading }}</div>
+
+    <div v-else-if="loadError" class="glean-card solve-note">
+      <p>{{ loadError }}</p>
+      <p class="solve-note__hint">{{ COPY.common.notFoundHint }}</p>
+      <el-button size="small" @click="backToWorkbench">{{ COPY.common.backToWorkbench }}</el-button>
+    </div>
+
+    <template v-else-if="question">
+      <article class="glean-card solve-stem">
+        <MarkdownView :source="question.stemMd" />
+      </article>
+
+      <!-- api-spec v1.16：题面经复核确认不足 → 本题作废，两条出路：换题面 / 放弃 -->
+      <div v-if="isInvalid" class="glean-card solve-invalid" role="status">
+        <p class="solve-invalid__text">{{ COPY.workbench.invalidNote }}</p>
+        <div class="solve-invalid__actions">
+          <el-button size="small" type="primary" @click="backToWorkbench">
+            {{ COPY.workbench.replaceStem }}
+          </el-button>
+          <el-button size="small" :loading="skipping" @click="giveUp">
+            {{ COPY.workbench.giveUp }}
+          </el-button>
+        </div>
+      </div>
+
+      <el-alert
+        v-if="question.errorMessage"
+        class="solve-alert"
+        type="error"
+        :closable="false"
+        :title="COPY.solve.failed"
+        :description="question.errorMessage"
+      />
+
+      <el-alert
+        v-if="solveError"
+        class="solve-alert"
+        type="error"
+        :closable="false"
+        :title="solveError.message"
+        :description="`${COPY.workbench.errorCode} ${solveError.code}`"
+      />
+
+      <article v-if="answers.length === 0 && !streaming && !solving" class="glean-card solve-note">
+        <p>{{ COPY.workbench.answerEmpty }}</p>
+        <p class="solve-note__hint">{{ COPY.solve.noSession }}</p>
+      </article>
+
+      <article v-for="item in answers" :key="item.id" class="glean-card solve-answer">
+        <MarkdownView :source="item.contentMd ?? ''" :anchor-key="item.id" />
+        <MethodRefsLine :message-id="item.id" :refs="item.refs" />
+      </article>
+
+      <article v-if="solving" class="glean-card solve-answer">
+        <p v-if="stageLabel" class="solve-answer__stage">{{ stageLabel }}</p>
+        <MarkdownView :source="streaming" streaming :placeholder="COPY.solve.solvingHint" />
+      </article>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.solve-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.solve-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.solve-head__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.solve-stem,
+.solve-answer {
+  padding: 16px 18px;
+}
+
+.solve-answer__stage {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--glean-text-muted);
+}
+
+.solve-note {
+  padding: 20px;
+  text-align: center;
+  color: var(--glean-text-muted);
+}
+
+.solve-note__hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.solve-alert {
+  margin: 0;
+}
+
+.solve-invalid {
+  padding: 16px 18px;
+  border-left: 3px solid var(--el-color-warning);
+}
+
+.solve-invalid__text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #b88230;
+}
+
+.solve-invalid__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+</style>

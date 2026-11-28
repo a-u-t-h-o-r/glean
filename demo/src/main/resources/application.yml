@@ -1,0 +1,98 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: glean
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:glean}
+    username: ${DB_USER:glean}
+    password: ${DB_PASSWORD:glean}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
+  jackson:
+    default-property-inclusion: always
+    serialization:
+    threads:
+    virtual:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+springdoc:
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    root: info
+    com.glean: info
+
+glean:
+  jwt:
+    secret: ${JWT_SECRET:}
+    issuer: glean
+    access-ttl: 2h
+    refresh-ttl: 14d
+    bcrypt-strength: 12
+  upload:
+    dir: ${GLEAN_UPLOAD_DIR:./data/upload}
+    page-retention-days: 10
+    soft-delete-retention-days: 7
+    idempotency-retention-days: 30
+    max-bytes: 10485760
+    max-edge-px: 4000
+  ai:
+    max-json-retries: 1
+    # A61：方法层注入 A/B 对照开关，默认关闭（关闭时与未接线时逐字一致，便于回退）
+    method-injection:
+      enabled: false
+    deepseek:
+      base-url: ${DEEPSEEK_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${DEEPSEEK_API_KEY:${BAILIAN_API_KEY:}}
+      model: deepseek-v4.1-flash
+      timeout: 60s
+    bailian:
+      base-url: ${BAILIAN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${BAILIAN_API_KEY:}
+      vision-model: qwen3-vl-plus
+      embedding-model: qwen3.7-text-embedding
+      embedding-dimension: 1024
+  gate:
+    # A57：模型自评置信度不可信（口径 42），阈值只做粗筛，0.55 → 0.65
+    min-confidence: 0.65
+    max-questions-per-page: 10
+  sse:
+    timeout: 10m
+    heartbeat: 15s
+    max-concurrent-per-user: 1
+  async:
+    core-size: 2
+    max-size: 4
+    queue-capacity: 50
+    max-retries: 2
+  cost:
+    # 价目表仍是 DeepSeek 官方旧价，实际计费走百炼 → cost_cny 系统性偏离，
+    # 先放大阈值避免天天误报（待办 A16：按百炼现价重填 price 后再调回 5.00）
+    warn-threshold-cny-per-user-day: 100.00
+    price:
+      deepseek-in: 2.00
+      deepseek-out: 8.00
+      vision-in: 3.00
+      vision-out: 9.00
+      embedding: 0.70

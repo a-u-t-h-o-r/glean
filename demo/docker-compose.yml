@@ -1,0 +1,85 @@
+# Glean 三服务（backend-guide §17）：db + app + nginx。
+# 构建：cd demo && .\mvnw.cmd -B -DskipTests package && docker compose build app
+# 起：  docker compose --profile full up -d
+# 只起数据库（本地开发）：docker compose up -d db
+#
+# 访问：http://localhost:${GATEWAY_PORT:-8080}/api/...（本地 dev 后端常驻 8080 时，用 GATEWAY_PORT=8090 起）
+name: demo
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: demo-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: glean
+      POSTGRES_USER: glean
+      POSTGRES_PASSWORD: glean
+      TZ: Asia/Shanghai
+    ports:
+      # 宿主 15432 → 容器 5432（避开本机占用的 5432）
+      - "15432:5432"
+    volumes:
+      - glean_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glean -d glean"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: glean-app:local
+    container_name: demo-app
+    restart: unless-stopped
+    profiles: ["full"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: glean
+      DB_USER: glean
+      DB_PASSWORD: glean
+      # 必填：JWT_SECRET 至少 32 字节，否则启动即失败（这是有意的）
+      JWT_SECRET: ${JWT_SECRET:-}
+      # 百炼 Key：拆题（qwen3-vl-plus）、求解（deepseek-v4.1-flash 走百炼兼容端点）与 embedding 都用它
+      BAILIAN_API_KEY: ${BAILIAN_API_KEY:-}
+      GLEAN_UPLOAD_DIR: /data/upload
+      TZ: Asia/Shanghai
+    volumes:
+      - glean_upload:/data/upload
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: demo-nginx
+    restart: unless-stopped
+    profiles: ["full"]
+    depends_on:
+      app:
+        condition: service_started
+    ports:
+      # 宿主端口可覆盖：本地 dev 已占 8080 时用 GATEWAY_PORT=8090
+      - "${GATEWAY_PORT:-8080}:80"
+    volumes:
+      - ./nginx/glean.conf:/etc/nginx/conf.d/default.conf:ro
+      # 前端静态产物（cd web && npm run build → 拷到 demo/web-dist/）
+      - ./web-dist:/usr/share/nginx/html:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  glean_pgdata:
+  glean_upload:

@@ -1,0 +1,48 @@
+{
+  "GLEAN-1001": { "status": 401, "message": "未登录或缺少令牌" },
+  "GLEAN-1002": { "status": 401, "message": "access token 已过期" },
+  "GLEAN-1003": { "status": 401, "message": "用户名或密码错误" },
+  "GLEAN-1004": { "status": 409, "message": "用户名已存在" },
+  "GLEAN-1005": { "status": 401, "message": "刷新令牌无效/过期/已轮换" },
+  "GLEAN-1006": { "status": 403, "message": "越权访问他人资源" },
+
+  "GLEAN-2001": { "status": 400, "message": "图片格式不支持" },
+  "GLEAN-2002": { "status": 413, "message": "图片过大" },
+  "GLEAN-2003": { "status": 201, "message": "未识别到题目" },
+  "GLEAN-2004": { "status": 422, "message": "重拆仍失败需人工", "details": { "suggest": "建议改用手动框选" } },
+  "GLEAN-2005": { "status": 201, "message": "题目数超上限" },
+  "GLEAN-2006": { "status": 404, "message": "题目/页面不存在" },
+  "GLEAN-2007": { "status": 409, "message": "幂等键冲突" },
+  "GLEAN-2008": { "status": 409, "message": "合并非法" },
+  "GLEAN-2009": { "status": 400, "message": "拆分/框选参数非法" },
+
+  "GLEAN-3001": { "status": 404, "message": "会话不存在" },
+  "GLEAN-3002": { "status": 409, "message": "会话已归档 / 题目已结束" },
+  "GLEAN-3003": { "status": 429, "message": "已有求解在进行", "details": { "retryAfter": 5 } },
+  "GLEAN-3004": { "status": 200, "message": "指代不明，需澄清", "stream": true },
+  "GLEAN-3005": { "status": 504, "message": "上游模型超时", "stream": true },
+  "GLEAN-3006": { "status": 429, "message": "上游限流", "stream": true },
+  "GLEAN-3007": { "status": 413, "message": "上下文超长", "stream": true },
+  "GLEAN-3008": { "status": 200, "message": "流已被客户端关闭", "stream": true },
+
+  "GLEAN-4001": { "status": 404, "message": "沉淀不存在" },
+  "GLEAN-4002": { "status": 409, "message": "沉淀状态不允许该操作" },
+  "GLEAN-4003": { "status": 409, "message": "卡片标题重复" },
+  "GLEAN-4004": { "status": 404, "message": "卡片或成员不存在" },
+  "GLEAN-4005": { "status": 403, "message": "含非本人的沉淀" },
+  "GLEAN-4006": { "status": 409, "message": "典型题已满或拆分冷却中", "details": { "reason": "典型题已有 3 个" } },
+  "GLEAN-4007": { "status": 422, "message": "闸门未通过，不允许直接确认" },
+
+  "GLEAN-5001": { "status": 404, "message": "复习项不存在或不属于本人" },
+  "GLEAN-5002": { "status": 400, "message": "result 取值非法" },
+  "GLEAN-5003": { "status": 409, "message": "复习会话已结束" },
+
+  "GLEAN-6001": { "status": 404, "message": "知识点或公共题不存在" },
+  "GLEAN-6002": { "status": 405, "message": "公共库只读" },
+
+  "GLEAN-9001": { "status": 400, "message": "参数校验失败", "details": { "fields": { "hint": "长度超出限制" } } },
+  "GLEAN-9002": { "status": 500, "message": "未预期异常" },
+  "GLEAN-9003": { "status": 409, "message": "乐观锁版本冲突" },
+  "GLEAN-9004": { "status": 429, "message": "触发限流" },
+  "GLEAN-9005": { "status": 503, "message": "功能未开通或维护中" }
+}

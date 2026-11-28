@@ -1,0 +1,27 @@
+{
+  "subject": "MATH",
+  "nodes": [
+    {
+      "knowledgePointId": 100,
+      "code": "MATH.LIMIT",
+      "name": "极限",
+      "level": 1,
+      "source": "PUBLIC",
+      "sedimentCount": 0,
+      "mastery": null,
+      "children": [
+        {
+          "knowledgePointId": 101,
+          "code": "MATH.LIMIT.LHOSPITAL",
+          "name": "洛必达法则",
+          "level": 3,
+          "source": "PUBLIC",
+          "sedimentCount": 3,
+          "mastery": 2,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "unmountedCount": 2
+}

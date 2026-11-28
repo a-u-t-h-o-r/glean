@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": 31,
+      "pageId": 12,
+      "orderIndex": 0,
+      "subject": "MATH",
+      "stemMd": "求 $\\lim\\limits_{x\\to 0}\\dfrac{\\sin x}{x}$",
+      "solveState": "pending",
+      "createdAt": "2026-11-20T10:00:00+08:00"
+    },
+    {
+      "id": 32,
+      "pageId": 12,
+      "orderIndex": 1,
+      "subject": "MATH",
+      "stemMd": "求 $\\int_0^1 x^2\\,\\mathrm{d}x$，并说明所用公式。",
+      "solveState": "pending",
+      "createdAt": "2026-11-20T10:00:00+08:00"
+    },
+    {
+      "id": 33,
+      "pageId": 12,
+      "orderIndex": 2,
+      "subject": "MATH",
+      "stemMd": "判断数列 $a_n=\\left(1+\\dfrac{1}{n}\\right)^n$ 是否收敛，若收敛求极限。",
+      "solveState": "pending",
+      "createdAt": "2026-11-20T10:00:00+08:00"
+    }
+  ],
+  "page": 1,
+  "size": 20,
+  "total": 3,
+  "hasNext": false
+}

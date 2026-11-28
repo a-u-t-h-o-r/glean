@@ -1,0 +1,13 @@
+# 构建上下文瘦身：这些都不该进镜像
+.mvn-home/
+.tmp/
+target/classes/
+target/test-classes/
+target/generated-sources/
+target/generated-test-sources/
+target/maven-*/
+data/
+backup/
+scripts/
+node_modules/
+*.log

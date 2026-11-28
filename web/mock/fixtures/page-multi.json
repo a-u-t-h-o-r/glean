@@ -1,0 +1,36 @@
+{
+  "pageId": 12,
+  "status": "parsed",
+  "source": "UPLOAD",
+  "imageWidth": 1440,
+  "imageHeight": 2560,
+  "questionCount": 3,
+  "detectNote": null,
+  "questions": [
+    {
+      "id": 31,
+      "orderIndex": 0,
+      "subject": "MATH",
+      "stemMd": "求 $\\lim\\limits_{x\\to 0}\\dfrac{\\sin x}{x}$",
+      "stemBlocks": [],
+      "solveState": "pending"
+    },
+    {
+      "id": 32,
+      "orderIndex": 1,
+      "subject": "MATH",
+      "stemMd": "求 $\\int_0^1 x^2\\,\\mathrm{d}x$，并说明所用公式。",
+      "stemBlocks": [],
+      "solveState": "pending"
+    },
+    {
+      "id": 33,
+      "orderIndex": 2,
+      "subject": "MATH",
+      "stemMd": "判断数列 $a_n=\\left(1+\\dfrac{1}{n}\\right)^n$ 是否收敛，若收敛求极限。",
+      "stemBlocks": [],
+      "solveState": "pending"
+    }
+  ],
+  "replayed": false
+}

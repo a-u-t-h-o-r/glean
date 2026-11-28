@@ -1,0 +1,397 @@
+package com.glean.service;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import com.glean.ai.SedimentExtractor.SedimentDraft;
+import com.glean.ai.SolvabilityChecker;
+import com.glean.config.GleanProperties;
+
+/**
+ * 质量闸门（api-spec §3.7 `gate_report` = `{rule, result, reason}` 数组；backend-guide §5 `glean.gate.min-confidence`）。
+ * 通过 → sediment.status='pending'（等用户确认）；未通过 → 'draft'（进待定区 GET /api/sediments/pending）。
+ * 闸门只决定状态，不拒收：沉淀始终落库，便于用户修正后确认。
+ */
+@Service
+public class GateService {
+
+    private static final Logger log = LoggerFactory.getLogger(GateService.class);
+
+    /** A76 口径 68：规则必须打命中计数（未命中/不适用的原因也要留痕）。 */
+    private static final AtomicLong OPTION_CONSISTENCY_SKIPPED = new AtomicLong();
+
+    public record GateRule(String rule, String result, String reason) {
+    }
+
+    public record GateResult(boolean passed, List<GateRule> report) {
+    }
+
+    private final GleanProperties props;
+
+    public GateService(GleanProperties props) {
+        this.props = props;
+    }
+
+    public GateResult evaluate(SedimentDraft draft, String followupChain) {
+        return evaluate(draft, followupChain, null, null);
+    }
+
+    public GateResult evaluate(SedimentDraft draft, String followupChain,
+            SolvabilityChecker.SolvabilityResult solvability) {
+        return evaluate(draft, followupChain, solvability, null);
+    }
+
+    /**
+     * A56：可解性复核结果可选。仅在复核过（solvability != null）时追加第五行，
+     * 普通题仍是四行（api-spec v1.14：solvability 为可选规则）。
+     * 语义：solvable=false（题面确实不足）→ pass（不惩罚模型）；solvable=true（题有解而解答说没解）→ fail。
+     * A65：题面含选项时追加第六行 answerUniqueness（确定性判定，不调用模型；不适用则整条不出现）。
+     * v1.20 改名：原规则名 optionCheck 与 message.quality.optionCheck（三重自检·选项回代）撞名，闸门侧改用 answerUniqueness。
+     */
+    public GateResult evaluate(SedimentDraft draft, String followupChain,
+            SolvabilityChecker.SolvabilityResult solvability, String questionMd) {
+        BigDecimal threshold = BigDecimal.valueOf(props.getGate().getMinConfidence());
+        List<GateRule> report = new ArrayList<>();
+
+        BigDecimal confidence = draft.confidence();
+        if (confidence == null) {
+            report.add(new GateRule("confidence", "fail", "模型未给出置信度"));
+        } else if (confidence.compareTo(threshold) < 0) {
+            report.add(new GateRule("confidence", "fail",
+                    "置信度 " + confidence.toPlainString() + " 低于阈值 " + threshold.toPlainString()));
+        } else {
+            report.add(new GateRule("confidence", "pass", "置信度 " + confidence.toPlainString()));
+        }
+
+        String solution = draft.solutionMd() == null ? "" : draft.solutionMd();
+        if (solution.length() < 80) {
+            report.add(new GateRule("solutionDepth", "fail", "解析正文过短（" + solution.length() + " 字），疑似省步骤"));
+        } else {
+            report.add(new GateRule("solutionDepth", "pass", "解析正文 " + solution.length() + " 字"));
+        }
+
+        if (draft.methodMd() == null || draft.methodMd().isBlank()) {
+            report.add(new GateRule("methodPresent", "fail", "缺少可迁移的方法/套路描述"));
+        } else {
+            report.add(new GateRule("methodPresent", "pass", "方法描述已给出"));
+        }
+
+        boolean hasFollowup = followupChain != null && !followupChain.isBlank();
+        if (draft.errorCauseMd() != null && !draft.errorCauseMd().isBlank() && !hasFollowup) {
+            report.add(new GateRule("errorCauseEvidence", "fail", "错因无学生原话依据（追问链为空）"));
+        } else {
+            report.add(new GateRule("errorCauseEvidence", "pass", "错因依据合规"));
+        }
+
+        appendSolvability(report, solvability);
+        appendAnswerUniqueness(report, draft, questionMd);
+        appendAnswerOptionConsistency(report, draft, questionMd);
+        appendNoSolutionClaim(report, draft);
+
+        boolean passed = report.stream().allMatch(rule -> "pass".equals(rule.result()));
+        return new GateResult(passed, report);
+    }
+
+    /** A56 第五行：仅在复核过时追加。 */
+    private void appendSolvability(List<GateRule> report, SolvabilityChecker.SolvabilityResult solvability) {
+        if (solvability == null) {
+            return;
+        }
+        String detail = solvability.reason() == null || solvability.reason().isBlank()
+                ? ""
+                : "：" + solvability.reason().trim();
+        if (solvability.solvable()) {
+            report.add(new GateRule("solvability", "fail", "解答声称条件不足，但复核认为题面条件已足够" + detail));
+        } else {
+            report.add(new GateRule("solvability", "pass", "复核确认题面条件确实不足（属题面问题）" + detail));
+        }
+    }
+
+    /** A65 第 1 条：题面选项标记（≥2 个不同字母才算选择题）。 */
+    private static final Pattern OPTION_MARKER = Pattern.compile("[(（]\\s*([A-D])\\s*[)）]");
+
+    /** A65 第 3 条：多选信号（命中即豁免）。 */
+    private static final List<String> MULTI_SELECT_HINTS = List.of("多选", "多选题", "多项选择", "至少两项", "正确的有",
+            "选错不得分");
+
+    /** A65 第 2 条：答案定位锚点。 */
+    private static final List<String> ANSWER_HINTS = List.of("正确的是", "答案", "选项");
+
+    private static final String FINAL_SECTION = "## 最终答案";
+
+    private static final int ANSWER_TAIL_CHARS = 100;
+
+    /**
+     * A65：确定性「答案唯一性」检查。不调用模型；不适用（无选项 / 定位不到答案字母）时整条不出现。
+     * 判定语义：答案字母数 ≥2 且无多选信号 → fail（指向答案本身，落 draft）；否则 pass。
+     * v1.20：规则名由 optionCheck 改为 answerUniqueness（与 message.quality.optionCheck 撞名）。
+     */
+    private void appendAnswerUniqueness(List<GateRule> report, SedimentDraft draft, String questionMd) {
+        if (questionMd == null || questionMd.isBlank()) {
+            return;
+        }
+        Set<String> stemLetters = letters(questionMd);
+        if (stemLetters.size() < 2) {
+            return;
+        }
+        String answerZone = answerZone(draft);
+        Set<String> answerLetters = letters(answerZone);
+        if (answerLetters.isEmpty()) {
+            return;
+        }
+        String joined = String.join("、", answerLetters);
+        if (answerLetters.size() >= 2) {
+            String multiText = questionMd + "\n" + answerZone;
+            boolean multiSelect = MULTI_SELECT_HINTS.stream().anyMatch(multiText::contains);
+            if (multiSelect) {
+                report.add(new GateRule("answerUniqueness", "pass",
+                        "题面/解答含多选信号，答案给出 " + answerLetters.size() + " 个选项（" + joined + "）"));
+            } else {
+                report.add(new GateRule("answerUniqueness", "fail",
+                        "单选题给出 " + answerLetters.size() + " 个选项（" + joined + "），请确认是否漏看「多选」或答案有误"));
+            }
+        } else {
+            report.add(new GateRule("answerUniqueness", "pass", "答案唯一：" + joined));
+        }
+    }
+
+    private static Set<String> letters(String text) {
+        Set<String> found = new LinkedHashSet<>();
+        if (text == null || text.isBlank()) {
+            return found;
+        }
+        Matcher matcher = OPTION_MARKER.matcher(text);
+        while (matcher.find()) {
+            found.add(matcher.group(1));
+        }
+        return found;
+    }
+
+    /** A65 第 2 条：优先 `## 最终答案` 段，其次抽取出的 finalAnswer，最后取锚点后 100 字。 */
+    private static String answerZone(SedimentDraft draft) {
+        String solution = draft.solutionMd() == null ? "" : draft.solutionMd();
+        int idx = solution.indexOf(FINAL_SECTION);
+        if (idx >= 0) {
+            return solution.substring(idx);
+        }
+        String finalAnswer = draft.finalAnswer() == null ? "" : draft.finalAnswer();
+        if (!finalAnswer.isBlank()) {
+            return finalAnswer;
+        }
+        int anchor = -1;
+        for (String hint : ANSWER_HINTS) {
+            anchor = Math.max(anchor, solution.lastIndexOf(hint));
+        }
+        if (anchor < 0) {
+            return "";
+        }
+        return solution.substring(anchor, Math.min(solution.length(), anchor + ANSWER_TAIL_CHARS));
+    }
+
+    // ————————————————————— A76：答案与选项原文一致性 —————————————————————
+
+    /** 选项标记：`(A)` / `（A）` / 行首或空白后的 `A.` `A、` `A．`。 */
+    private static final Pattern OPTION_ANY_MARKER = Pattern
+            .compile("[(（]\\s*([A-D])\\s*[)）]|(?:^|[\\n\\s])([A-D])\\s*[.、．]");
+
+    /** 答案里的选择字母：`选 B` / `选 **C**` / `选 (D)`。 */
+    private static final Pattern CHOICE_LETTER = Pattern.compile("选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?");
+
+    /** 新格式：`选 B：<选项原文>`。 */
+    private static final Pattern VERBATIM_ANSWER = Pattern
+            .compile("选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?\\**\\s*[：:]\\s*(.{1,300})");
+
+    /**
+     * A76 第 7 值：`answerOptionConsistency`（确定性，不调用模型）。
+     * 只读 `final_answer` 列（P4 的 finalAnswer 字段），不读 solution_md——真实数据里 solution_md 根本不含答案段。
+     * 判定：新格式「选 X：原文」→ 逐字比对；旧格式「…，选 X」→ 用答案内容反查选项表，对得上字母才算核对成功。
+     * 核对不了（没写选项 / 没写「选 X」/内容与任一选项都对不上）→ **整条不出现**，并打计数日志（口径 68）。
+     */
+    private void appendAnswerOptionConsistency(List<GateRule> report, SedimentDraft draft, String questionMd) {
+        if (!ruleEnabled("answerOptionConsistency")) {
+            return;
+        }
+        Map<String, String> options = optionTable(questionMd);
+        if (options.size() < 2) {
+            skipConsistency("题面里没有 A–D 选项表");
+            return;
+        }
+        String answer = draft.finalAnswer() == null ? "" : draft.finalAnswer().trim();
+        if (answer.isBlank()) {
+            skipConsistency("final_answer 为空");
+            return;
+        }
+        Matcher verbatim = VERBATIM_ANSWER.matcher(answer);
+        if (verbatim.find()) {
+            String letter = verbatim.group(1);
+            String original = options.get(letter);
+            if (original == null) {
+                skipConsistency("答案选的字母 " + letter + " 不在选项表里");
+                return;
+            }
+            if (sameOptionText(verbatim.group(2), original)) {
+                report.add(new GateRule("answerOptionConsistency", "pass",
+                        "选 " + letter + " 与选项原文一致（" + shorten(original) + "）"));
+            } else {
+                report.add(new GateRule("answerOptionConsistency", "fail",
+                        "所选字母 " + letter + " 的原文是「" + shorten(original) + "」，而答案写的是「"
+                                + shorten(verbatim.group(2)) + "」，字母与原文不一致"));
+            }
+            return;
+        }
+        Matcher choice = CHOICE_LETTER.matcher(answer);
+        if (!choice.find()) {
+            skipConsistency("答案没有写「选 X」");
+            return;
+        }
+        String letter = choice.group(1);
+        String content = normalizeOptionText(answer.substring(0, choice.start()));
+        if (content.length() < 6) {
+            skipConsistency("答案里没有可核对的选项内容（只有字母）");
+            return;
+        }
+        String matched = null;
+        for (Map.Entry<String, String> entry : options.entrySet()) {
+            String optionText = normalizeOptionText(entry.getValue());
+            if (optionText.length() >= 6 && (content.contains(optionText) || optionText.contains(content))) {
+                matched = entry.getKey();
+                break;
+            }
+        }
+        if (matched == null) {
+            skipConsistency("答案内容与任一选项原文都对不上（旧格式无法核对）");
+            return;
+        }
+        if (matched.equals(letter)) {
+            report.add(new GateRule("answerOptionConsistency", "pass",
+                    "选 " + letter + " 与选项原文一致（" + shorten(options.get(letter)) + "）"));
+        } else {
+            report.add(new GateRule("answerOptionConsistency", "fail",
+                    "答案内容对应选项 " + matched + "「" + shorten(options.get(matched)) + "」，但字母写的是 " + letter
+                            + "「" + shorten(options.get(letter)) + "」，字母与原文不一致"));
+        }
+    }
+
+    private void skipConsistency(String reason) {
+        long count = OPTION_CONSISTENCY_SKIPPED.incrementAndGet();
+        log.info("gate rule skipped: answerOptionConsistency reason={} skippedTotal={}", reason, count);
+    }
+
+    /** 段落切分：每个选项从其标记后到下一个标记前。 */
+    private static Map<String, String> optionTable(String questionMd) {
+        Map<String, String> table = new LinkedHashMap<>();
+        if (questionMd == null || questionMd.isBlank()) {
+            return table;
+        }
+        List<String> found = new ArrayList<>();
+        List<Integer> starts = new ArrayList<>();
+        List<Integer> textStarts = new ArrayList<>();
+        Matcher matcher = OPTION_ANY_MARKER.matcher(questionMd);
+        while (matcher.find()) {
+            String letter = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            found.add(letter);
+            starts.add(matcher.start());
+            textStarts.add(matcher.end());
+        }
+        for (int i = 0; i < found.size(); i++) {
+            int from = textStarts.get(i);
+            int to = i + 1 < found.size() ? starts.get(i + 1) : questionMd.length();
+            if (from <= to) {
+                String text = quote(questionMd.substring(from, to));
+                if (!text.isEmpty() && !table.containsKey(found.get(i))) {
+                    table.put(found.get(i), text);
+                }
+            }
+        }
+        return table;
+    }
+
+    /** 去掉换行与两端的分隔符（选项之间常用 `|`、`；` 分隔）。 */
+    private static String quote(String raw) {
+        return raw.replace('\n', ' ').replace('\r', ' ')
+                .replaceAll("^[\\s|；;，,]+", "")
+                .replaceAll("[\\s|；;，,]+$", "");
+    }
+
+    /** 比对用归一化：去 `$`、去空白、统一逗号、去 Trivial LaTeX 间距、去句末标点。 */
+    private static String normalizeOptionText(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw.replace("$", "")
+                .replace("\\;", "").replace("\\,", "").replace("\\!", "")
+                .replace("，", ",").replace("；", ";")
+                .replaceAll("[\\s\\u00a0]+", "")
+                .replaceAll("[,;:，。；：.]+$", "");
+    }
+
+    /** 逐字一致：归一化后相等，或一方是另一方的前缀且长度差 ≤2（容许漏抄句末标点）。 */
+    private static boolean sameOptionText(String copied, String original) {
+        String left = normalizeOptionText(copied);
+        String right = normalizeOptionText(original);
+        if (left.isEmpty() || right.isEmpty()) {
+            return false;
+        }
+        if (left.equals(right)) {
+            return true;
+        }
+        String longer = left.length() >= right.length() ? left : right;
+        String shorter = left.length() >= right.length() ? right : left;
+        return longer.length() - shorter.length() <= 2 && longer.startsWith(shorter);
+    }
+
+    private static String shorten(String text) {
+        String flat = text == null ? "" : text.replace('\n', ' ').replace('\r', ' ').trim();
+        return flat.length() <= 60 ? flat : flat.substring(0, 60) + "…";
+    }
+
+    // ————————————————————— A80：结论段「无解」类断言 —————————————————————
+
+    /** A80：只读结论段；命中即需人工确认（落 draft），不区分是题面问题还是解答问题。 */
+    private static final List<String> NO_SOLUTION_CLAIMS = List.of("无解", "自相矛盾", "无法求解", "不存在满足",
+            "不存在这样的", "题设矛盾", "条件矛盾");
+
+    private void appendNoSolutionClaim(List<GateRule> report, SedimentDraft draft) {
+        if (!ruleEnabled("noSolutionClaim")) {
+            return;
+        }
+        String zone = SolvabilityChecker.conclusionZone(draft.solutionMd());
+        if (zone == null || zone.isBlank()) {
+            return;
+        }
+        for (String claim : NO_SOLUTION_CLAIMS) {
+            int idx = zone.indexOf(claim);
+            if (idx >= 0) {
+                int from = Math.max(0, idx - 40);
+                int to = Math.min(zone.length(), idx + claim.length() + 40);
+                String snippet = zone.substring(from, to).replaceAll("\\s+", " ");
+                report.add(new GateRule("noSolutionClaim", "fail",
+                        "结论段声称「" + claim + "」，需人工确认：" + snippet));
+                return;
+            }
+        }
+        // 结论段干净时不加这一行：闸门只承担「发现问题」，不承担「证明没问题」的噪音
+    }
+
+    /** 口径 69：单条规则可单独关闭（`glean.gate.rules.<rule>=false`，缺省启用）。 */
+    private boolean ruleEnabled(String rule) {
+        Map<String, Boolean> rules = props.getGate().getRules();
+        if (rules == null) {
+            return true;
+        }
+        Boolean enabled = rules.get(rule);
+        return enabled == null || enabled;
+    }
+}

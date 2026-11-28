@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "id": 6,
+      "stemMd": "求 $\\lim\\limits_{x\\to 0}\\dfrac{1-\\cos x}{x^2}$",
+      "status": "draft",
+      "confidence": 0.42,
+      "gateReport": [{ "rule": "symbolCheck", "result": "fail", "reason": "量纲不匹配" }]
+    },
+    {
+      "id": 7,
+      "stemMd": "已知 $f(x)=x^3-3x$，求极值点。",
+      "status": "draft",
+      "confidence": 0.61,
+      "gateReport": [{ "rule": "multiSolveConsistent", "result": "fail", "reason": "两次求解结果不一致" }]
+    }
+  ],
+  "page": 1,
+  "size": 20,
+  "total": 2,
+  "hasNext": false
+}

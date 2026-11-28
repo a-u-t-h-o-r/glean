@@ -1,0 +1,10 @@
+# 仅用于故障注入联调：把上游指向本地假服务 demo/scripts/fake-upstream.mjs
+# 用法：先 node demo/scripts/fake-upstream.mjs，再用 --spring.profiles.active=local,local-fake 启动
+glean:
+  ai:
+    deepseek:
+      base-url: http://127.0.0.1:8000/v1
+      api-key: fake-deepseek-key
+    bailian:
+      base-url: http://127.0.0.1:8000/v1
+      api-key: fake-bailian-key

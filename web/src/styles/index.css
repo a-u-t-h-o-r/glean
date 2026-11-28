@@ -1,0 +1,113 @@
+/**
+ * 全局样式与设计令牌。断点策略见 docs/frontend-guide.md §14：
+ * ≥1440 三栏 / 1024–1439 两栏（侧栏 64px）/ 768–1023 单列+抽屉 / <768 单列 16px。
+ */
+
+:root {
+  --glean-sidebar-w: 240px;
+  --glean-sidebar-collapsed-w: 64px;
+  --glean-rail-w: 320px;
+  --glean-page-pad: 24px;
+
+  --glean-bg: #f5f6f8;
+  --glean-surface: #ffffff;
+  --glean-surface-sunken: #fafbfc;
+  --glean-border: #e6e8eb;
+  --glean-border-strong: #d5d9de;
+
+  --glean-text: #1f2328;
+  --glean-text-secondary: #5b6470;
+  --glean-text-muted: #8a929e;
+
+  --glean-accent: #3b5bdb;
+  --glean-accent-soft: #eef1fe;
+  --glean-success: #2f9e63;
+  --glean-warning: #d98a1f;
+  --glean-danger: #d64545;
+
+  --glean-radius: 10px;
+  --glean-radius-sm: 6px;
+  --glean-shadow-1: 0 1px 2px rgb(16 24 40 / 6%);
+  --glean-shadow-2: 0 4px 16px rgb(16 24 40 / 8%);
+
+  /* Element Plus 主色对齐 */
+  --el-color-primary: #3b5bdb;
+  --el-border-radius-base: 8px;
+  --el-font-size-base: 14px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--glean-bg);
+  color: var(--glean-text);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+h1.glean-h1 {
+  font-size: 20px;
+}
+
+/* 路由切换后焦点落到 h1（§14 键盘与读屏②），不画焦点框但保留可读性 */
+h1:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--glean-accent);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.glean-card {
+  background: var(--glean-surface);
+  border: 1px solid var(--glean-border);
+  border-radius: var(--glean-radius);
+  box-shadow: var(--glean-shadow-1);
+}
+
+.glean-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.glean-muted {
+  color: var(--glean-text-muted);
+}

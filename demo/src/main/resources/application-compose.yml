@@ -1,0 +1,22 @@
+# compose profile（backend-guide §5）：容器内数据库地址是 db:5432，池子小一点，文档页关掉。
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:db}:${DB_PORT:5432}/${DB_NAME:glean}
+    username: ${DB_USER:glean}
+    password: ${DB_PASSWORD:glean}
+    hikari:
+      maximum-pool-size: 4
+      minimum-idle: 1
+
+springdoc:
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    root: info
+    com.glean: info
+
+glean:
+  upload:
+    dir: ${GLEAN_UPLOAD_DIR:/data/upload}
