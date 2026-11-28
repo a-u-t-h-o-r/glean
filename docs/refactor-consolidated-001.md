@@ -36,8 +36,8 @@
 |---|---|---|---|---|
 | **v1.26** | 对话式 | `page.source` 增 `TEXT`；`page.image_*` 四列改可空；`question.short_answer varchar(80) null`；`POST /api/pages` 的 `file` 改可选并新增 `text` | 55 → 55（改造现端点，无新增） | `chat-first-001.md` §3、`chat-first-002.md` §2 |
 | **v1.27** | 卡片 + 我的 | `card.origin`（`MANUAL`/`AUTO`）；新增 `GET /api/me/stats` | 55 → **56** | `cards-auto-001.md` §3 |
-| **v1.28** | admin 骨架 | `app_user.role`（`USER`/`ADMIN`）；`/api/public/**` 移出匿名白名单；新增 `GET /api/admin/stats`、`GET /api/admin/public-questions`、`PATCH /api/admin/public-questions/{id}` | 56 → **59** | 本文 §3、§4 |
-| **v1.29** | 学科词表 | 新表 `subject`（19 → **20 表**）；新增 `GET /api/meta/subjects`、`PATCH /api/questions/{questionId}/subject`、admin 四个（`GET /api/admin/subjects`、`activate`、`disable`、`merge`） | 59 → **65** | `subject-open-vocab-001.md` §2 |
+| **v1.28** | admin 骨架 + 公共库管理 | `app_user.role`（`USER`/`ADMIN`）；`/api/public/**` 移出匿名白名单；新增 `GET /api/admin/stats`、`GET /api/admin/public-questions`、`PATCH /api/admin/public-questions/{id}`、`POST /api/admin/public-questions/import/preview`、`POST /api/admin/public-questions/import`、`POST /api/admin/public-questions/import/{batchId}/rollback`；新增两张审计表 `public_import_batch` / `public_import_row`（19 → **21 表**） | 56 → **62** | 本文 §3、`docs/public-library-admin-001.md` |
+| **v1.29** | 学科词表 | 新表 `subject`（21 → **22 表**）；新增 `GET /api/meta/subjects`、`PATCH /api/questions/{questionId}/subject`、admin 四个（`GET /api/admin/subjects`、`activate`、`disable`、`merge`） | 62 → **68** | `subject-open-vocab-001.md` §2 |
 
 **落地顺序的理由**：v1.26 只动两张表、无新端点，风险最低；v1.27 是纯增量；v1.28 动鉴权（所有既有端点的可见面都可能受影响，必须在 v1.26/v1.27 稳定后做）；v1.29 要新建表并改四处 `subject` 列的 CHECK，放最后，避免与其他批次的迁移号打架（当前已用到 V11，本批预计 **V12–V16**）。
 
@@ -52,16 +52,20 @@
 | — | `docs/INDEX.md`（110 个文件 / 1268 KB 目前无索引） | 每份文档一行：编号 / 标题 / 版本 / 状态（生效 / 已替代 / 历史） |
 | — | 契约 v1.26–v1.29 连续落版 | 每版 `:3` + changelog + 两份 guide `:3` 三处同步 |
 
-### 包 B · admin 纵切（≈3.5 人日，**解锁包 C/D/E 的公共前置**）
+### 包 B · admin 纵切 + 公共库管理（≈6.3 人日，**解锁包 C/D/E 的公共前置**）
 | 编号 | 事项 | 阻塞谁 |
 |---|---|---|
 | **A106** | `V12__user_role.sql`：`app_user.role varchar(16) not null default 'USER'` + CHECK；`JwtAuthenticationFilter.java:53` 改为读库里角色，不再写死 `ROLE_USER` | 全部 admin 功能 |
 | **A107** | `GET /api/admin/stats`（跨用户聚合：调用数 / token / 估算成本 / 按 purpose 与按天；含 **「价目未校准」标记**，因为 `cost_cny` 仍按 DeepSeek 官方价，A41 未做） | 管理台看板 |
 | **A108** | `/api/public/**` 移出 `SecurityConfig.java:51` 白名单；公共库三个只读端点改 `hasRole('ADMIN')` | 包 D 的「公共库对普通用户不可见」 |
 | **A96** | 学科词表 admin 四端点（`activate`/`disable`/`merge`/列表） | 包 E 的"待确认"闭环 |
-| **A109** | 公共库管理写端点（列表 + 停用/恢复，只改 `is_active` 与 `provenance.verifiedBy`） | 管理台第二页 |
+| **A109** | 公共库管理：列表 + 停用/恢复（`GET /api/admin/public-questions`、`PATCH .../{id}`，含引用计数批量查询；**只改 `is_active`，不做物理删除**） | 管理台第二页 |
+| **A110** | 公共库 CSV **预检**（`POST /api/admin/public-questions/import/preview`）：解析九列、冲突判定、写 `public_import_batch`/`public_import_row`（`status=validated`），**不落库** | A109 |
+| **A111** | 公共库**导入执行**（`POST /api/admin/public-questions/import`）：单事务 upsert、写 `after_jsonb`、`status=applied`、同 `sha256` 幂等短路 | A110 |
+| **A112** | 公共库**批次回滚**（`POST .../import/{batchId}/rollback`）：24h 内、逐行判引用；未被引用才物理删，被引用则停用并标 `partial` | A111 |
 | **B76** | `/admin` 独立 layout + 路由守卫（`meta.requiresAdmin`）+ 与主应用的**双入口分流**（admin 登录直达 `/admin`） | 全部管理台页面 |
 | **B77** | 管理台看板：KPI 卡 4 个 + 调用趋势 + 按 purpose 分布 + 成本角标 | A107 |
+| **B78** | 管理台「公共库」页签：列表（筛选/分页/引用计数徽标）+ 停用开关 + 导入向导弹窗（选文件 → 预检结果 → 确认执行 → 批次历史与回滚） | A112 |
 
 ### 包 C · 对话式改造（≈5 人日）
 后端 **A97**（`V13__page_text_input.sql`）/ **A98**（`POST /api/pages` 支持 `text`，二者至少其一，纯文本不调识图）/ **A99**（`prompts/split-text.md`）/ **A101**（`V14__question_short_answer.sql` + 提示词 + 解析落库）；
@@ -78,7 +82,7 @@
 后端 **A103**（`GET /api/me/stats`，一条聚合 SQL）/ **A104**（`V16__card_origin.sql` + `CardAutoTask`，门槛 `pending+confirmed≥3`、每日 04:30）/ **A105**（P1：confirm 后异步触发 + flash 润色，本期不做）；
 前端 **B72**（我的页改版：账号区 + 8 个统计数字 + 卡片 tab）/ **B73**（侧栏 6→5 项，`/cards` 重定向 `/me?tab=cards`）/ **B74**（「系统生成」徽标）/ **B75**（统计失败只显示「—」）。
 
-**总工作量**：A 0.5 + B 3.5 + C 5 + D 1.2 + E 5 + F 1.3 ≈ **16.5 人日**（不含 A41 价目校准与移动端专项）。
+**总工作量**：A 0.5 + B 6.3 + C 5 + D 1.2 + E 5 + F 1.3 ≈ **19.3 人日**（不含 A41 价目校准与移动端专项）。其中公共库管理台（列表/预检/导入/回滚，A109–A112 + B78）单独占 **3.3 人日**。
 
 ---
 
@@ -115,7 +119,7 @@
 **给后端对话**
 ```
 读 docs/refactor-consolidated-001.md §3 的包 A/B（契约 v1.26–v1.29 与 admin 纵切），
-按 A106 → A107 → A108 → A96 → A109 顺序做；每完成一条，在回执里逐条对应编号。
+按 A106 → A107 → A108 → A96 → A109 → A110 → A111 → A112 顺序做；每完成一条，在回执里逐条对应编号。
 纪律：迁移号从 V12 起连续，不得跳号；`/api/admin/**` 全部 `hasRole('ADMIN')`；
 `cost_cny` 相关输出必须带「估算·价目未校准」标记（A41 未做）。
 判据：`mvnw -B test` 全绿 + 用非 admin 账号访问任一 /api/admin/** 得 403。
@@ -123,7 +127,7 @@
 
 **给前端对话**
 ```
-读 docs/refactor-consolidated-001.md §3 的包 B/C/F（B76/B77 → B58–B66 → B72–B75），
+读 docs/refactor-consolidated-001.md §3 的包 B/C/F（B76/B77/B78 → B58–B66 → B72–B75），
 按此顺序做，每完成一条对应回执编号。管理台走独立 layout + 懒加载，
 ECharts 只进 /admin chunk（主 bundle 不得增长）；深色只作用于管理台（data-theme="dark"）。
 纪律：不引入 axios、不改字段名、文案全部进 copy.ts；既有 8 条闸门规则渲染不得假定行数。
@@ -142,3 +146,4 @@ ECharts 只进 /admin chunk（主 bundle 不得增长）；深色只作用于管
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v1.0 | 2026-11-28 | 首版：汇总本批五份设计文档 + PRD v1.1 + 契约 v1.25 的真实状态；给出 v1.26–v1.29 契约路线（55→65 端点、19→20 表）、六个工作包（A88–A109 / B53–B77）与依赖顺序、10 条收尾缺口（S1–S10）、4 项待决策、三段派发语 |
+| v1.1 | 2026-11-28 | 按所有者裁决**补全公共库管理能力**（`docs/public-library-admin-001.md`）：包 B 增 A110 预检 / A111 导入执行 / A112 批次回滚 + B78 管理台页签；v1.28 端点 59→**62**、并增两张审计表（19→21），v1.29 端点 65→**68**、表 21→**22**（终态 **68 端点 / 22 表**）；包 B 工作量 3.5→**6.3 人日**、总工作量 16.5→**19.3**；派发语加入 A110–A112 与 B78 |
