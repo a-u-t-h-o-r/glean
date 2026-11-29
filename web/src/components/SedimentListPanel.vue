@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { listSediments } from '@/api/sediments'
 import { ApiError } from '@/api/request'
 import { useSubjects } from '@/composables/useSubjects'
+import { loadLibraryTreeIndex, masteryOf, type LibraryTreeIndex } from '@/composables/useLibraryTree'
 import { formatLocalDateTime } from '@/utils/datetime'
 import { COPY } from '@/utils/copy'
 import { summaryOf } from '@/utils/plain-math'
@@ -14,8 +15,9 @@ import type { SedimentStatus, SedimentSummary } from '@/api/types'
  * 数据只用 `GET /api/sediments`（契约 §5.5 已支持 subject/status/knowledgePointId 过滤），
  * 不新增端点、不拼中文（状态文案在 `COPY.sediment.status*`）。
  *
- * 列表 DTO **不含 mastery**（只有详情有），所以掌握度列如实显示「—」并给 title 说明，
- * 不猜、不补 0（todos-007 口径 27）。
+ * 列表 DTO 不含 mastery（掌握度是**知识点维度**的数据，契约 §5.5 v1.34），
+ * 所以这一列用 `GET /api/library/tree` 的 `mastery` 按 `knowledgePointIds` 取**最大值**映射上来；
+ * 映射不到（没挂知识点 / 树里没有 / 掌握度为 null）才显示「—」，不猜、不补 0（todos-007 口径 27）。
  */
 const props = defineProps<{
   subject?: string
@@ -31,6 +33,8 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const error = ref<ApiError | null>(null)
+/** 知识点树索引：一次加载，用于把 knowledgePointIds 映射成掌握度（B96） */
+const treeIndex = ref<LibraryTreeIndex | null>(null)
 
 const { labelOrNull } = useSubjects()
 
@@ -78,6 +82,19 @@ function kpText(item: SedimentSummary): string {
   return `${names.slice(0, 2).join(' · ')} +${names.length - 2}${COPY.library.kpMoreSuffix}`
 }
 
+/** 掌握度文案：0..3 → 陌生/听过/会做/熟练；映射不到给「—」 */
+function masteryLabelOf(item: SedimentSummary): string {
+  const value = masteryOf(treeIndex.value, item.knowledgePointIds)
+  if (value === null) return COPY.review.masteryNone
+  return [COPY.review.mastery0, COPY.review.mastery1, COPY.review.mastery2, COPY.review.mastery3][value]
+}
+
+/** 「—」的原因只有一句真话：没挂知识点（或挂了但还没复习样本） */
+function masteryTitleOf(item: SedimentSummary): string {
+  const value = masteryOf(treeIndex.value, item.knowledgePointIds)
+  return value === null ? COPY.library.masteryUnavailable : ''
+}
+
 function timeText(iso: string): string {
   return formatLocalDateTime(iso) ?? ''
 }
@@ -119,6 +136,10 @@ watch(
 
 onMounted(() => {
   void load()
+  // 树只拉一次（模块级缓存），失败也只会降级成「—」，不影响列表本身
+  void loadLibraryTreeIndex().then((index) => {
+    treeIndex.value = index
+  })
 })
 
 defineExpose({ reload: load })
@@ -157,7 +178,7 @@ defineExpose({ reload: load })
             </el-tag>
             <span class="sediment-row__stem">{{ stemSummary(item.stemMd) }}</span>
             <span class="sediment-row__kp">{{ kpText(item) }}</span>
-            <span class="sediment-row__mastery" :title="COPY.library.masteryUnavailable">{{ COPY.review.masteryNone }}</span>
+            <span class="sediment-row__mastery" :title="masteryTitleOf(item)">{{ masteryLabelOf(item) }}</span>
             <span class="sediment-row__time">{{ timeText(item.updatedAt) }}</span>
           </router-link>
         </li>

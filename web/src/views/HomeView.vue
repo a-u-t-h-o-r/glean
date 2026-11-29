@@ -20,8 +20,9 @@ import { COPY } from '@/utils/copy'
  * - 历史：`GET /api/sessions/{id}/messages`，刷新后原样回来；
  * - 会话列表：`GET /api/sessions`。
  *
- * 图片仍然走工作台（`/workbench`）：契约 v1.31 的 message 还没有 `pageId`，
- * 拆题结果无法挂到某条消息上，所以这里只把入口摆出来，不假装它进了会话。
+ * 拆题结果要进会话就靠 `message.pageId`（契约 §5.3 v1.33 已下发）：工作台「就这页提问」会把
+ * `?pageId=` 带到这里，发送时随消息一起提交，助手气泡下方由 `MessagePageCard` 渲染这一页的题。
+ * 不带 `pageId` 时不做任何假装——没有卡片位，也不编造拆题结果。
  */
 
 const TEXT_LIMIT = 4000

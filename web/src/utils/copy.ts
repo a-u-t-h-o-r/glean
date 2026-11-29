@@ -389,8 +389,8 @@ export const COPY = {
     colKp: '知识点',
     colMastery: '掌握度',
     colTime: '更新时间',
-    /** 列表接口（GET /api/sediments）不下发 mastery，只能进详情看；这里如实显示「—」 */
-    masteryUnavailable: '列表接口不含掌握度，进详情查看',
+    /** 掌握度是知识点维度的数据，列表里按 knowledgePointIds 映射；映射不到时用这句说明「—」 */
+    masteryUnavailable: '该题尚未关联知识点，暂无掌握度',
   },
   review: {
     homeIntro: '按到期时间排的复习队列，先看题干回忆再展开答案。',

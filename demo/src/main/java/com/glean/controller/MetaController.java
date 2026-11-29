@@ -35,7 +35,8 @@ public class MetaController {
 
         ENUMS.put("pageStatus", List.of("parsed", "needs_review"));
         ENUMS.put("pageSource", List.of("PASTE", "UPLOAD", "CAPTURE"));
-        ENUMS.put("solveState", List.of("pending", "running", "done", "skipped", "failed"));
+        // A130：与 api-spec §4.1 逐字一致，含 v1.16 新增的 invalid（题面作废）
+        ENUMS.put("solveState", List.of("pending", "running", "done", "skipped", "failed", "invalid"));
         ENUMS.put("solveStyle", List.of("step_by_step"));
         ENUMS.put("questionSource", List.of("AUTO_SPLIT", "MANUAL_CROP", "MANUAL_SPLIT"));
         ENUMS.put("mergeStrategy", List.of("concat"));
@@ -47,7 +48,9 @@ public class MetaController {
         ENUMS.put("sedimentStatus", List.of("draft", "pending", "confirmed"));
         ENUMS.put("errorCauseSource", List.of("SYSTEM_GUESS", "USER_EDIT"));
         ENUMS.put("cardRole", List.of("TYPICAL", "DETAIL"));
-        ENUMS.put("gateRule", List.of("confidence", "solutionDepth", "methodPresent", "errorCauseEvidence"));
+        // A130：与 api-spec §3.7 / §5.5 一致 —— 4 条常驻 + 4 条可选（条件不成立时整条不出现）
+        ENUMS.put("gateRule", List.of("confidence", "solutionDepth", "methodPresent", "errorCauseEvidence",
+                "solvability", "answerUniqueness", "answerOptionConsistency", "noSolutionClaim"));
         ENUMS.put("reviewResult", List.of("AGAIN", "HARD", "GOOD", "EASY"));
         ENUMS.put("jobType", List.of("SEDIMENT_EXTRACT", "EMBED_BACKFILL"));
         ENUMS.put("jobStatus", List.of("queued", "running", "done", "failed"));

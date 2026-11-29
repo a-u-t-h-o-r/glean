@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import MarkdownView from '@/components/MarkdownView.vue'
 import SedimentListPanel from '@/components/SedimentListPanel.vue'
 import { getLibraryTree } from '@/api/library'
+import { loadLibraryTreeIndex } from '@/composables/useLibraryTree'
 import { getPublicKnowledgePoint, listPublicKnowledgePoints } from '@/api/public'
 import { ApiError } from '@/api/request'
 import { useAdminStore } from '@/stores/admin'
@@ -90,26 +91,15 @@ function openKnowledgePoint(value: string | number): void {
   void router.push(`/library/${id}`)
 }
 
-function flatten(list: LibraryNode[], acc: { id: number; name: string }[]): void {
-  for (const node of list) {
-    acc.push({ id: node.knowledgePointId, name: node.name })
-    if (node.children && node.children.length > 0) flatten(node.children, acc)
-  }
-}
-
-/** 只为了拿 id→名称与筛选下拉，跟当前学科无关，所以不带 subject 参数 */
+/**
+ * 只为了拿 id→名称、筛选下拉与掌握度映射，跟当前学科无关。
+ * 走 `useLibraryTree` 的模块级缓存：与沉淀列表共用同一次 `GET /api/library/tree`（B96），
+ * 拿不到时索引为空，知识点列显示「未挂知识点」、掌握度列显示「—」。
+ */
 async function loadAllKnowledgePoints(): Promise<void> {
-  try {
-    const data = await getLibraryTree()
-    const flat: { id: number; name: string }[] = []
-    flatten(data.nodes, flat)
-    kpOptions.value = flat
-    const map: Record<number, string> = {}
-    for (const item of flat) map[item.id] = item.name
-    kpNames.value = map
-  } catch {
-    /* 名称拿不到不影响列表本身，只是知识点列显示「未挂知识点」 */
-  }
+  const index = await loadLibraryTreeIndex()
+  kpOptions.value = index.items
+  kpNames.value = index.names
 }
 
 /* 公共库（api-spec §5.8，只读；没有 tree 端点，客户端按 parentId 组树） */
@@ -221,12 +211,10 @@ onMounted(async () => {
   await loadSubjects()
   const querySubject = typeof route.query.subject === 'string' ? route.query.subject : ''
   const nextDefault = querySubject || defaultSubject.value
-  if (nextDefault !== subject.value) {
-    subject.value = nextDefault
-    void load()
-  } else {
-    void load()
-  }
+  if (nextDefault !== subject.value) subject.value = nextDefault
+  // 只有「知识点」视图渲染整棵树；沉淀视图靠 useLibraryTree 的缓存取一次，
+  // 两条路径都拉会变成 2 次 GET /api/library/tree（B96 判据 1）
+  if (view.value === 'tree') void load()
   // B71：登录页通常已探测过能力；只有在 unknown（例如直接刷新 /library）时补一次，
   // 拿到 denied 后不再重试，因此这条路径不会产生 403 请求。
   if (admin.capability === 'unknown') await admin.ensure()

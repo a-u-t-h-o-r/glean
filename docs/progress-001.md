@@ -117,3 +117,24 @@
 - **剩余 0.9 人日**：`A130`（`/api/meta/enums` 的 `solveState` 缺 `invalid`、`gateRule` 缺四条可选规则，属真实漂移）+ `B96`（沉淀列表掌握度改成「按知识点掌握度映射」，并改掉那句错文案「进详情查看」）+ `B97`（两处过时注释，随 B96 一起交）。派发见 `docs/agent-todos-032.md`。
 - **B89/B90 至今没有回执**：库内 `TESTSUB` 曾 ACTIVE 现已删/禁用，说明有人跑过收尾但没交证据；`docs/agent-todos-031.md §2` 波 0 的这条仍算欠账。
 - **环境**：8080 = pid 7404（另一侧实例，含 V17 代码）、5173 = pid 9008、`demo-db` 在跑；我本轮探针造的数据已清（`page` 762 行回到原值、`message.page_id` 非空 10 行、会话 277 已删）。
+
+## 11. 更新（2026-11-29 18:20，round-034 复核之后 — 重构收口）
+
+**结论：六个工作包全部完成，无「必做」项。** 人日口径 **19.3 / 19.3**。
+
+- **`A130`（enums 对齐）我复核通过**：活体 `GET /api/meta/enums` → `solveState` **6** 值（含 `invalid`）、`gateRule` **8** 值；`MetaController.java:39` / `:52-53` 与 §4.1 逐字一致；新增 `demo/src/test/java/com/glean/m2/EnumContractTest.java` 从契约 §4.1 解析期望集合比对，我这轮跑出来 `Tests run: 1, Skipped: 0`（0.119 s，说明真的解析了契约而不是走「文件缺失即跳过」）。
+- **`B96`（掌握度映射）我复核通过**：新增 `web/src/composables/useLibraryTree.ts`（模块级 `cached` + `inflight` 单飞，`masteryOf()` 按 `knowledgePointIds` 取最大值），`SedimentListPanel.vue:87-95` 用它渲染四档、无值时「—」；文案改为真话 `masteryUnavailable: '该题尚未关联知识点，暂无掌握度'`（`copy.ts:393`）。`B97` 过时注释已清（`HomeView.vue:23` 现写 v1.33 `message.pageId`）。
+- **我自跑的回归**：后端 `mvnw -B test`（**未开** `GLEAN_DB_TESTS`）→ **79 / 0 / 0 / 12 skipped** + BUILD SUCCESS；前端 `typecheck 0` / `check:copy 0` / `build ✓ 10.54s`，`dist/assets/index-DiyOx5fG.js` **1,110.72 kB / gzip 368.66 kB**（`AdminDashboardView` 561.90/192.62 仍在 admin 分片）。
+- **契约升 v1.35**：只改一句——§5.9 原来写着「实测当前实现漏了…已派 A130」，现改为「A130 已补齐（v1.35 复核：6 值 / 8 值）」并指向 `EnumContractTest`。**契约不许留过时断言**，这条本身也是纪律。
+
+### 剩下的都不是「必做」（要么已裁定不做，要么等所有者验收后再定）
+
+| 项 | 状态 |
+|---|---|
+| `B89`/`B90` 回执 | **唯一真欠账**：库内 `TESTSUB` 曾被跑过又撤掉，但没有回执证据；不影响功能 |
+| `B57` 学科管理页 | 已裁定不做（所有者验收管理台后再定） |
+| 学科种子扩到 10 项 | 所有者明确「不用补」 |
+| 单题 CRUD（`B-05`） | 契约不做 |
+| 复习漏斗改版 | 所有者定「先不动」 |
+| `card.origin=SUGGEST` 落表（`A124`） | 判不落（`AUTO` 已覆盖「系统生成」需求） |
+| 主入口 gzip 358→368 kB | 观察项，非缺陷 |
