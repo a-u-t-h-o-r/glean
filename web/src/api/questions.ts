@@ -1,12 +1,12 @@
 import { apiFetch } from './request'
 import { postSse } from './sse'
 import type { SseHandlers, SseRequestOptions } from './sse'
-import type { Paged, Question, SolveState, Subject } from './types'
+import type { Paged, Question, SolveState, SubjectCode } from './types'
 
 export interface ListQuestionsQuery {
   page?: number
   size?: number
-  subject?: Subject
+  subject?: SubjectCode
   solveState?: SolveState
   pageId?: number
   sort?: 'createdAt_desc' | 'createdAt_asc'
@@ -82,10 +82,22 @@ export const streamSolve = (
 ): Promise<import('./types').SseDonePayload | null> =>
   postSse(`/questions/${questionId}/solve`, input, handlers, options)
 
+/** POST /api/sessions/{id}/messages 的请求体（api-spec §5.3） */
+export interface StreamMessageInput {
+  content: string
+  anchors?: { questionId: number; stepNo: number | null; quote: string }
+  /**
+   * 把一条已拆好的页挂到这条消息上（v1.32）。后端会把 USER 与 ASSISTANT 两行写成同一个 page_id，
+   * 前端不需要自己配对；页不存在/非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`，
+   * 两者都在 SSE 首字节之前以 JSON 返回。
+   */
+  pageId?: number
+}
+
 /** POST /api/sessions/{id}/messages —— 追问 / 闲聊同样走 SSE */
 export const streamMessage = (
   sessionId: number,
-  input: { content: string; anchors?: { questionId: number; stepNo: number | null; quote: string } },
+  input: StreamMessageInput,
   handlers: SseHandlers,
   options: SseRequestOptions = {},
 ): Promise<import('./types').SseDonePayload | null> =>

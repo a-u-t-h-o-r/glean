@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import UploadPanel from '@/components/UploadPanel.vue'
 import PageResultPanel from '@/components/PageResultPanel.vue'
+import { useRouter } from 'vue-router'
+
 import { useUploadStore } from '@/stores/upload'
 import { getPage } from '@/api/pages'
 import { pickClipboardImage } from '@/utils/image'
@@ -11,6 +13,14 @@ import { COPY } from '@/utils/copy'
 const TEXT_LIMIT = 4000
 
 const upload = useUploadStore()
+const router = useRouter()
+
+/** B92：带着这一页去首页提问（挂页追问），pageId 由后端双写到 USER/ASSISTANT 两行 */
+function askWithPage(): void {
+  const pageId = upload.page?.pageId
+  if (!pageId) return
+  void router.push({ path: '/', query: { pageId: String(pageId) } })
+}
 const textOpen = ref(false)
 const textDraft = ref('')
 const textBusy = ref(false)
@@ -89,7 +99,14 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </UploadPanel>
-    <PageResultPanel v-if="upload.page" :page="upload.page" />
+    <div v-if="upload.page" class="workbench-page">
+      <div class="workbench-page__head">
+        <el-button class="ask-page" text type="primary" @click="askWithPage">
+          {{ COPY.workbench.askWithPage }}
+        </el-button>
+      </div>
+      <PageResultPanel :page="upload.page" />
+    </div>
     <p v-else class="workbench-empty">{{ COPY.workbench.empty }}</p>
 
     <el-dialog v-model="textOpen" :title="COPY.workbench.textTitle" width="560px" append-to-body>
@@ -122,6 +139,12 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.workbench-page__head {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 0 4px;
 }
 
 .workbench-empty {

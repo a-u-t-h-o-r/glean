@@ -21,6 +21,9 @@ public class Message {
 
     private Long parentMessageId;
 
+    /** A127：消息内题目卡关联的页面；同一次追问的 USER 与 ASSISTANT 两行同值（api-spec v1.33 §5.3）。 */
+    private Long pageId;
+
     /** USER | ASSISTANT | SYSTEM */
     private String role;
 

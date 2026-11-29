@@ -71,7 +71,8 @@ public class SessionController {
         response.setHeader("X-Accel-Buffering", "no");
         return followupService.followup(CurrentUser.id(), sessionId,
                 request == null ? null : request.content(),
-                request == null ? null : request.anchors());
+                request == null ? null : request.anchors(),
+                request == null ? null : request.pageId());
     }
 
     @GetMapping("/{sessionId}")

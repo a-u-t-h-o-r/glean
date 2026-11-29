@@ -26,13 +26,15 @@ const cardId = computed(() => Number(props.cardId))
 const typicals = computed(() => card.value?.items.filter((item) => item.role === 'TYPICAL') ?? [])
 const details = computed(() => card.value?.items.filter((item) => item.role === 'DETAIL') ?? [])
 
-/** card.origin（v1.29 §4.1），缺省按手动创建兜底 */
+/** card.origin（§4.1；v1.33 增 AUTO），缺省按手动创建兜底 */
 const originLabel = computed(() => {
   switch (card.value?.origin) {
     case 'SEDIMENT':
       return COPY.cards.originSediment
     case 'SUGGEST':
       return COPY.cards.originSuggest
+    case 'AUTO':
+      return COPY.cards.originAuto
     default:
       return COPY.cards.originManual
   }

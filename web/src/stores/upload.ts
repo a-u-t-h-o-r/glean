@@ -19,8 +19,9 @@ export const useUploadStore = defineStore('upload', () => {
   const stage = ref<UploadStage>('idle')
   const percent = ref(0)
   const indeterminate = ref(false)
-  // 学科码来自运行时词表（api-spec v1.29 §5.9），默认 MATH，组件挂载后会按词表首项校正
-  const subject = ref<string>('MATH')
+  // 学科码来自运行时词表（api-spec v1.29 §5.9）：初值空串，词表加载后由组件填首项。
+  // 不预置 'MATH'——词表里没有的码不该由前端凭空造出来（v1.33 §5.9）。
+  const subject = ref<string>('')
   const hint = ref('')
   const source = ref<PageSource>('UPLOAD')
   const file = ref<File | null>(null)

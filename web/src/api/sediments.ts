@@ -1,5 +1,13 @@
 import { apiFetch } from './request'
-import type { GateReportEntry, Paged, Sediment, SedimentStatus, SedimentSummary, SimilarSediment, Subject } from './types'
+import type {
+  GateReportEntry,
+  Paged,
+  Sediment,
+  SedimentStatus,
+  SedimentSummary,
+  SimilarSediment,
+  SubjectCode,
+} from './types'
 
 export interface ListSedimentsQuery {
   page?: number
@@ -27,7 +35,7 @@ export interface PendingSediment {
   stemMd: string
   status: SedimentStatus
   /** v1.13 起必填（待定区要显示科目标签）；后端 A46 落地前可能缺失，UI 侧按“缺就不显示”兜底 */
-  subject: Subject
+  subject: SubjectCode
   confidence: number | null
   gateReport: GateReportEntry[] | null
 }

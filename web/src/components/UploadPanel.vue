@@ -12,9 +12,11 @@ const pickInput = ref<HTMLInputElement | null>(null)
 const captureInput = ref<HTMLInputElement | null>(null)
 
 // 学科下拉走词表（api-spec v1.29 §5.9），不写死
-const { options: subjectOptions, refresh: refreshSubjects } = useSubjects()
-onMounted(() => {
-  void useSubjects().load()
+const { options: subjectOptions, refresh: refreshSubjects, defaultSubject } = useSubjects()
+onMounted(async () => {
+  await useSubjects().load()
+  // 词表到手后填首项；用户已经选过就不覆盖
+  if (!store.subject) store.subject = defaultSubject.value
 })
 
 /** 四段映射见 frontend-guide §5.1：压缩 0–40、上传 40–70、识别 70–95、完成 100 */

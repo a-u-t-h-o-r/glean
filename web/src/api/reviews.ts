@@ -6,12 +6,12 @@ import type {
   ReviewResult,
   ReviewSessionDetail,
   ReviewStats,
-  Subject,
+  SubjectCode,
 } from './types'
 
 export interface ListDueQuery {
   limit?: number
-  subject?: Subject
+  subject?: SubjectCode
 }
 
 /** `GET /api/reviews/due`：零沉淀时 items=[]、totalDue=0，不是错误（api-spec §5.7） */
@@ -25,7 +25,7 @@ export function listDue(query: ListDueQuery = {}): Promise<ReviewDueResponse> {
 
 export interface CreateSessionInput {
   limit?: number
-  subject?: Subject
+  subject?: SubjectCode
 }
 
 /** `POST /api/reviews/sessions`：会话开始时快照题目集合 */

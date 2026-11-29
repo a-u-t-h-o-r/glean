@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MarkdownView from '@/components/MarkdownView.vue'
 import AnswerIndexCard from '@/components/AnswerIndexCard.vue'
+import MessagePageCard from '@/components/MessagePageCard.vue'
 import { streamMessage } from '@/api/questions'
 import { createSession, listMessages, listSessions, type SessionSummary } from '@/api/sessions'
 import { ApiError } from '@/api/request'
@@ -26,6 +27,7 @@ import { COPY } from '@/utils/copy'
 const TEXT_LIMIT = 4000
 
 const router = useRouter()
+const route = useRoute()
 
 const sessions = ref<SessionSummary[]>([])
 const sessionsLoading = ref(false)
@@ -35,6 +37,18 @@ const activeSessionId = ref<number | null>(null)
 const messages = ref<SessionMessage[]>([])
 const messagesLoading = ref(false)
 
+/**
+ * 从工作台「就这页提问」跳过来时带的页（B92）：挂到这条消息上，
+ * 后端会把 USER 与 ASSISTANT 两行的 page_id 写成同值（契约 §5.3 v1.33）。
+ */
+const attachedPageId = ref<number | null>(readPageIdFromQuery())
+
+function readPageIdFromQuery(): number | null {
+  const raw = route.query.pageId
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
 const draft = ref('')
 const sending = ref(false)
 const streamText = ref('')
@@ -141,7 +155,7 @@ async function send(): Promise<void> {
     abort = new AbortController()
     await streamMessage(
       sessionId,
-      { content },
+      attachedPageId.value === null ? { content } : { content, pageId: attachedPageId.value },
       {
         onDelta: (payload) => {
           streamText.value += payload.text ?? ''
@@ -161,11 +175,27 @@ async function send(): Promise<void> {
   } finally {
     abort = null
     sending.value = false
+    // 挂页只对这一次发送有效；发完就摘掉，避免后面每条消息都挂着同一页
+    attachedPageId.value = null
+    if (route.query.pageId !== undefined) {
+      const next = { ...route.query }
+      delete next.pageId
+      void router.replace({ query: next })
+    }
     if (activeSessionId.value !== null) {
       await reloadMessages(activeSessionId.value)
       await loadSessions()
       await scrollToBottom()
     }
+  }
+}
+
+function detachPage(): void {
+  attachedPageId.value = null
+  if (route.query.pageId !== undefined) {
+    const next = { ...route.query }
+    delete next.pageId
+    void router.replace({ query: next })
   }
 }
 
@@ -229,6 +259,8 @@ onMounted(async () => {
                 :streaming="item.status === 'streaming'"
                 :section-key="item.id"
               />
+              <!-- B92：挂页的消息在正文下方渲染题目卡；没有 pageId 就完全不占位 -->
+              <MessagePageCard v-if="item.pageId" :page-id="item.pageId" />
             </template>
             <p v-else class="bubble__text">{{ item.contentMd }}</p>
           </article>
@@ -260,6 +292,12 @@ onMounted(async () => {
         </div>
 
         <div class="home__composer">
+          <!-- 挂页提示：从工作台带过来时只有这一条消息会挂页，发完自动摘掉 -->
+          <div v-if="attachedPageId !== null" class="home__attach">
+            <el-tag type="info" effect="plain" size="small">{{ COPY.home.chatPageAttach }}</el-tag>
+            <span class="home__attach-id">#{{ attachedPageId }}</span>
+            <el-button text size="small" @click="detachPage">{{ COPY.home.chatPageDetach }}</el-button>
+          </div>
           <el-input
             v-model="draft"
             type="textarea"
@@ -397,6 +435,19 @@ onMounted(async () => {
 
 .home__notice {
   margin: 4px 0;
+}
+
+.home__attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.home__attach-id {
+  font-size: 12px;
+  color: var(--glean-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .home__composer {

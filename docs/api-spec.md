@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.33**（2026-11-29）
+> 版本：**v1.34**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -834,6 +834,7 @@ queued → running → done
 - 查询：`page`、`size`、`subject`、`status`、`knowledgePointId`、`q`（全文，匹配 stem/method/pitfalls）、`sort`（`createdAt_desc` 默认）
 - 响应 `200`：分页包，`items[]` 为**列表摘要**（不含 `solutionMd` 全文，避免体积）：
 - 说明：列表摘要**不含 `version`**（也不含 `gateReport`）。要 `PATCH` 或 `confirm` 必须先 `GET /api/sediments/{sedimentId}` 取 `version`；用 `0`/`1` 之类的猜测值会稳定得到 `GLEAN-9003`。
+- **掌握度不在列表里（v1.34）**：`items[]` **不含** `mastery`，也不含知识点名称。掌握度是**知识点维度**的数据（§3.12 `mastery` 表；`review_item` 没有 `mastery` 列），前端要显示掌握度或知识点名，用**已经拉过的** `GET /api/library/tree` 按 `knowledgePointIds` 映射（多个知识点取**最大值**，查不到显示「—」）；**不得**为此要求列表新增字段，也不得按 `subject` 猜测掌握度。
 ```json
 { "id": 5, "subject": "MATH", "stemMd": "求 ...", "methodMd": "夹逼",
   "status": "confirmed", "errorCauseSource": "SYSTEM_GUESS",
@@ -1120,6 +1121,7 @@ queued → running → done
 - 响应 `200`：`{ "subject": ["MATH","NETWORK"], "solveState": [...], ... }`；实现**可**额外返回 `labels` 对象（枚举键 → 中文标签，如 `{"solveState":{"pending":"待解答"}}`），前端**可选**使用，缺失时回退本地映射。
 - 说明：供前端开发期做一致性自检（`pnpm check:enums`），其余枚举**生产可由前端静态维护**。
 - **`subject` 例外（v1.33）**：必须由学科词表（§3.20）的 `ACTIVE` 项按 `sortOrder` 生成，不得硬编码；`labels.subject` 同源取 `label`。理由：v1.26 起学科以词表为准，若 `/enums` 另给一份名单就会出现两套真相（实测实现仍硬编码 `[MATH, NETWORK]`，已派 A129）
+- **`solveState` 与 `gateRule` 必须与 §4.1 逐字一致（v1.34）**：`solveState` 必须含 `invalid`（六值）；`gateRule` 必须是**八个**取值（`confidence`/`solutionDepth`/`methodPresent`/`errorCauseEvidence` + `solvability`/`answerUniqueness`/`answerOptionConsistency`/`noSolutionClaim`）。**实测当前实现漏了 `invalid` 与四条可选规则**（`GET /api/meta/enums` 返回 5 值 / 4 值），已派 A130 补齐；在此之前前端开发期自检一律以 §4.1 为裁判，不得按 `/enums` 的返回值做断言。
 
 #### `GET /api/meta/subjects` （v1.29）
 - 鉴权：用户（**不需要 ADMIN**；与 §5.10 的 `/api/admin/subjects` 区分——本端点只读、只返回 `ACTIVE`）
@@ -1618,6 +1620,7 @@ mock/
 | v1.31 | 2026-11-28 | **响应走查清单 `docs/acceptance-checklist-001.md` §B：三处澄清（不新增功能）** —— ① §5.1 `GET /api/auth/me` 补明「`createdAt`（注册时间）与 `role` **都已下发**，前端可直接展示」；② §3.7 `gate_report` 补明「`reason` 是**纯文本**，可能夹带选项原文或畸形 LaTeX（实测 `极限值为 \$`），前端按原文展示、不当公式渲染、不据此反推答案」；③ §5.10 补明「`summary.unchanged`（汇总层五键）与 `rows[].action=skip`（行层四值）是**两层字段**，不得互替互校」。对应 §B 的三条误报：B-02（卡片来源看不到——前端 `CardListView.vue:85` / `CardDetailView.vue:145` 已渲染三态徽标、库内 23 张卡含 `SUGGEST` 2 张）、B-03（「契约写 `skip`」过时）、B-07（`MeResponse` 早就有 `createdAt`/`role`，真问题是 `ProfileView.vue` 没展示）。**本版不含**：`card.origin=SUGGEST` 落表（A124 判不落，要做从 V16 起）、题号从 1 起（B-08 待裁决，建议前端显示层 `orderIndex+1`、契约不动）、单题 CRUD（B-05 未做）、学科管理页面（B-06 有 API 无页面） |
 | v1.32 | 2026-11-29 | **A126 错误响应固化 + B59 解阻（`message.pageId`）**（核实 `docs/backend-a126-sse-error-json-001.md`、`docs/refactor-consolidated-delivery-001.md`，并自跑 `mvnw -B test` = 77 tests / 0 failures / 11 skipped、活体三连追问 200×3、前端三闸门 typecheck+check:copy+build 全过）：① **§6.4 补明「错误响应一律 `application/json`，与请求的 `Accept` 无关」**——`GlobalExceptionHandler` 已改为绕开内容协商直写 JSON（`isCommitted` 保护、保留 `Retry-After` 与 `X-Trace-Id`），`Accept: text/event-stream` + 空 `content` 实测 `400` + 四键 JSON（修复前是 `500` 空体）；② 同轮修掉**追问端点漏释放并发闸门**（`FollowupService` 只 `unregister` 不 `releaseSolve` → 该用户此后永久吃 `GLEAN-3003`，只能重启恢复），新增 `SseGateTest` 三例把缺陷形状固定成测试；③ **§3.6 `message` 新增 `page_id`、§5.3 请求新增可选 `pageId`、消息响应补 `pageId`**——解阻 B59「拆题结果进消息内卡片」：`pageId` 不存在或非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`；表数不变（22），字段 +1。**本版不含**：`session.kind`（`mode` 已够用，不引入同义字段）、`card.origin` 新枚举值（B74 无数据源，不造假徽标）、B-09 页签历史策略（保持 `replaceState`，并撤回 029 §1 里「后退回到上一个 tab」那条与「不新增历史条目」互斥的要求） |
 | v1.33 | 2026-11-29 | **剩余任务一次派发前的三处契约锁定**（对应 `docs/agent-todos-031.md` 的五波派发）：① §5.3 写明 **`pageId` 双写**——同一次请求产生的 USER 与 ASSISTANT 两行 `page_id` 相同，前端无需自己配对；`pageId` 校验（不存在/非本人 → `GLEAN-2006`、页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**落成 JSON；② §3.11 `origin` 与 §4.1 `cardOrigin` 增**第四值 `AUTO`**（A104 每日 04:30 自动建卡、门槛 `pending`+`confirmed` ≥ 3，**落库持久**，与 `SUGGEST` 的内存指纹不是一回事）；③ §5.9 `GET /api/meta/enums` 的 `subject` 与 `labels.subject` **必须由词表 `ACTIVE` 项按 `sortOrder` 生成**，其余枚举仍允许前端静态维护（实测实现仍硬编码 `[MATH, NETWORK]`，已派 A129）。端点 68 / 表 22 不变。**本版不含**：学科种子补到 10 项（等管理页验收后再补）、单题 CRUD（B-05）、`session.kind`（`mode` 已够用） |
+| v1.34 | 2026-11-29 | **`/enums` 漂移与掌握度口径**（round-033 活体实测）：① §5.9 要求 `solveState` 含 `invalid`、`gateRule` 八值并与 §4.1 逐字一致（实测 5 值 / 4 值，派 A130）；② §5.5 写明沉淀列表**不含** `mastery`——掌握度属知识点维度，前端用 `GET /api/library/tree` 按 `knowledgePointIds` 映射（多知识点取最大、无值「—」），**不新增列表字段**。本版不含：`card.origin` 新值、单题 CRUD、学科种子扩容。 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

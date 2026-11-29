@@ -19,9 +19,11 @@ import com.glean.common.error.GleanException;
 import com.glean.common.web.SseRegistry;
 import com.glean.config.GleanProperties;
 import com.glean.domain.entity.Message;
+import com.glean.domain.entity.Page;
 import com.glean.domain.entity.Question;
 import com.glean.domain.entity.Session;
 import com.glean.mapper.MessageMapper;
+import com.glean.mapper.PageMapper;
 import com.glean.mapper.QuestionMapper;
 
 import tools.jackson.databind.JsonNode;
@@ -45,11 +47,12 @@ public class FollowupService {
     private final ThreadPoolTaskExecutor sseExecutor;
     private final QuestionMapper questionMapper;
     private final MessageMapper messageMapper;
+    private final PageMapper pageMapper;
 
     public FollowupService(SessionService sessionService, SolvePersistence persistence,
             FollowupOrchestrator orchestrator, SseRegistry registry, GleanProperties props,
             ObjectMapper objectMapper, @Qualifier("sseExecutor") ThreadPoolTaskExecutor sseExecutor,
-            QuestionMapper questionMapper, MessageMapper messageMapper) {
+            QuestionMapper questionMapper, MessageMapper messageMapper, PageMapper pageMapper) {
         this.sessionService = sessionService;
         this.persistence = persistence;
         this.orchestrator = orchestrator;
@@ -59,13 +62,15 @@ public class FollowupService {
         this.sseExecutor = sseExecutor;
         this.questionMapper = questionMapper;
         this.messageMapper = messageMapper;
+        this.pageMapper = pageMapper;
     }
 
-    public SseEmitter followup(Long userId, Long sessionId, String content, JsonNode anchors) {
+    public SseEmitter followup(Long userId, Long sessionId, String content, JsonNode anchors, Long pageId) {
         if (content == null || content.isBlank()) {
             throw new GleanException(ErrorCode.VALIDATION_FAILED,
                     Map.of("fields", Map.of("content", "追问内容不能为空")));
         }
+        Long resolvedPageId = validatePage(userId, pageId);
         Session session = sessionService.loadOwned(userId, sessionId);
         if (session.getArchivedAt() != null) {
             throw new GleanException(ErrorCode.SESSION_ARCHIVED, Map.of("reason", "会话已归档，请新建会话"));
@@ -80,7 +85,7 @@ public class FollowupService {
             emitter.onCompletion(() -> release(userId, emitter));
             emitter.onTimeout(() -> release(userId, emitter));
             emitter.onError(e -> release(userId, emitter));
-            sseExecutor.execute(() -> run(userId, session, content, anchors, emitter));
+            sseExecutor.execute(() -> run(userId, session, content, anchors, resolvedPageId, emitter));
         } catch (RuntimeException e) {
             release(userId, emitter);
             throw e;
@@ -88,12 +93,13 @@ public class FollowupService {
         return emitter;
     }
 
-    private void run(Long userId, Session session, String content, JsonNode anchors, SseEmitter emitter) {
+    private void run(Long userId, Session session, String content, JsonNode anchors, Long pageId,
+            SseEmitter emitter) {
         Message message = null;
         try {
             String model = props.getAi().getDeepseek().getModel();
             String anchorsJson = anchors == null ? null : objectMapper.writeValueAsString(anchors);
-            message = persistence.beginFollowup(session, content, anchorsJson, model);
+            message = persistence.beginFollowup(session, content, anchorsJson, model, pageId);
             String intent = session.getQuestionId() == null ? "CHAT" : "FOLLOWUP";
             send(emitter, "meta", mapOf(
                     "sessionId", session.getId(),
@@ -183,6 +189,27 @@ public class FollowupService {
                 // 已完成
             }
         }
+    }
+
+    /**
+     * A128：消息内题目卡（api-spec v1.33 §5.3）的 `pageId` 校验，全部在 SSE 首字节前完成。
+     *
+     * <p>页不存在或非本人 → `GLEAN-2006`；页状态不是 `parsed`（含 needs_review 与已软删）→
+     * `GLEAN-2009`。不传则返回 null（不挂页，与老客户端兼容）。</p>
+     */
+    private Long validatePage(Long userId, Long pageId) {
+        if (pageId == null) {
+            return null;
+        }
+        Page page = pageMapper.selectById(pageId);
+        if (page == null || page.getDeletedAt() != null || !userId.equals(page.getUserId())) {
+            throw new GleanException(ErrorCode.NOT_FOUND, Map.of("pageId", pageId));
+        }
+        if (!"parsed".equals(page.getStatus())) {
+            throw new GleanException(ErrorCode.SPLIT_CROP_INVALID,
+                    Map.of("reason", "页状态为 " + page.getStatus() + "，只有 parsed 页可挂到消息上"));
+        }
+        return pageId;
     }
 
     private String latestSolution(Long sessionId) {

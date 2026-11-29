@@ -46,8 +46,11 @@ export function useSubjects() {
 
   const hasOptions = computed(() => options.value.length > 0)
 
-  /** 第一个学科码（词表按 sortOrder 排序，所以这就是「默认学科」）；词表空则回退 MATH */
-  const defaultSubject = computed(() => entries.value[0]?.code ?? 'MATH')
+  /**
+   * 第一个学科码（词表按 sortOrder 排序，所以这就是「默认学科」）；词表空则空串。
+   * 不写死 `'MATH'`——词表里没有的码不该被前端凭空造出来。
+   */
+  const defaultSubject = computed(() => entries.value[0]?.code ?? '')
 
   function labelOf(code: string): string {
     const hit = entries.value.find((entry) => entry.code === code)

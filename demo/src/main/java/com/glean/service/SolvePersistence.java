@@ -165,9 +165,11 @@ public class SolvePersistence {
      * parent_message_id 指向被回复的 USER 消息（api-spec §5.6 消息模型）。
      */
     @Transactional
-    public Message beginFollowup(Session session, String userContentMd, String anchorsJson, String model) {
+    public Message beginFollowup(Session session, String userContentMd, String anchorsJson, String model,
+            Long pageId) {
         Message user = new Message();
         user.setSessionId(session.getId());
+        user.setPageId(pageId);
         user.setRole("USER");
         user.setContentMd(userContentMd == null ? "" : userContentMd);
         user.setAnchors(anchorsJson);
@@ -177,6 +179,7 @@ public class SolvePersistence {
         Message answer = new Message();
         answer.setSessionId(session.getId());
         answer.setParentMessageId(user.getId());
+        answer.setPageId(pageId);
         answer.setRole("ASSISTANT");
         answer.setContentMd("");
         answer.setModel(model);

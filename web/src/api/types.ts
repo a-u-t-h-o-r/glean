@@ -7,13 +7,11 @@
 /* ===== §4.1 枚举（两端必须逐字一致） ===== */
 
 /**
- * 契约里已知的两个学科码，仅供文案映射与兜底使用。
- * v1.29 起学科是**运行时词表**（GET /api/meta/subjects），所以实体上的 subject 用 string，
- * 不能再用这个联合类型收窄——否则词表新增一项就会编译不过。
+ * 实体上的学科码：来自运行时词表（api-spec v1.29 §5.9 `GET /api/meta/subjects`）。
+ *
+ * v1.33 §5.9：`/meta/enums` 的 subject 也必须由词表生成，所以前端**不再保留任何
+ * 封闭联合类型**——词表加一项时不该出现「编译不过」或「下拉里没有」这类事。
  */
-export type Subject = 'MATH' | 'NETWORK'
-
-/** 实体上的学科码：来自运行时词表，不写死（api-spec v1.29 §5.9） */
 export type SubjectCode = string
 export type PageStatus = 'parsed' | 'needs_review'
 export type PageSource = 'PASTE' | 'UPLOAD' | 'CAPTURE'
@@ -183,6 +181,12 @@ export interface SessionMessage {
   id: number
   sessionId: number
   parentMessageId: number | null
+  /**
+   * 这条消息挂着的页（api-spec §5.3，v1.32 入参 / v1.33 双写）。
+   * 同一次挂页请求产生的 USER 与 ASSISTANT 两行值相同，前端不需要自己配对；
+   * 闲聊消息与老消息为 null。
+   */
+  pageId?: number | null
   role: MessageRole
   contentMd: string | null
   anchors: Record<string, unknown> | null
@@ -407,8 +411,11 @@ export interface PublicQuestion {
 
 export type CardItemRole = 'TYPICAL' | 'DETAIL'
 
-/** 卡片来源（api-spec v1.29 §4.1 `cardOrigin`）；旧数据可能缺失，读取方按 MANUAL 兜底 */
-export type CardOrigin = 'MANUAL' | 'SEDIMENT' | 'SUGGEST'
+/**
+ * 卡片来源（api-spec §4.1 `cardOrigin`；v1.33 增第四值 `AUTO` —— 每日自动建卡，落库持久，
+ * 与 `SUGGEST` 的内存指纹不是一回事）；旧数据可能缺失，读取方按 MANUAL 兜底。
+ */
+export type CardOrigin = 'MANUAL' | 'SEDIMENT' | 'SUGGEST' | 'AUTO'
 
 export interface CardSummary {
   id: number

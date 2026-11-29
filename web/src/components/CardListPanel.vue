@@ -28,6 +28,8 @@ function originLabelOf(origin: CardSummary['origin']): string {
       return COPY.cards.originSediment
     case 'SUGGEST':
       return COPY.cards.originSuggest
+    case 'AUTO':
+      return COPY.cards.originAuto
     default:
       return COPY.cards.originManual
   }

@@ -32,7 +32,7 @@ public class MetaController {
     }
 
     static {
-        ENUMS.put("subject", List.of("MATH", "NETWORK"));
+
         ENUMS.put("pageStatus", List.of("parsed", "needs_review"));
         ENUMS.put("pageSource", List.of("PASTE", "UPLOAD", "CAPTURE"));
         ENUMS.put("solveState", List.of("pending", "running", "done", "skipped", "failed"));
@@ -54,15 +54,30 @@ public class MetaController {
         ENUMS.put("llmPurpose", List.of("VISION", "SPLIT", "SOLVE", "FOLLOWUP", "SEDIMENT", "SELFCHECK",
                 "KEYWORD", "EMBED"));
 
-        LABELS.put("subject", Map.of("MATH", "数学", "NETWORK", "计算机网络"));
+
         LABELS.put("mastery", Map.of("0", "陌生", "1", "听过", "2", "会做", "3", "熟练"));
         LABELS.put("sedimentStatus", Map.of("draft", "待定", "pending", "待确认", "confirmed", "已入库"));
     }
 
+    /**
+     * A129（api-spec v1.33 §5.9）：`subject` 与 `labels.subject` 必须由学科词表生成
+     * （只含 `ACTIVE`、按 `sortOrder`），其余枚举仍为静态字面量；端点保持 `permitAll`。
+     */
     @GetMapping("/enums")
     public Map<String, Object> enums() {
-        Map<String, Object> body = new LinkedHashMap<>(ENUMS);
-        body.put("labels", LABELS);
+        List<SubjectOptionResponse> subjects = subjectOptionService.activeSubjects();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("subject", subjects.stream().map(SubjectOptionResponse::code).toList());
+        ENUMS.forEach((key, value) -> body.putIfAbsent(key, value));
+
+        Map<String, Map<String, String>> labels = new LinkedHashMap<>(LABELS);
+        Map<String, String> subjectLabels = new LinkedHashMap<>();
+        for (SubjectOptionResponse subject : subjects) {
+            subjectLabels.put(subject.code(), subject.label());
+        }
+        labels.put("subject", subjectLabels);
+        body.put("labels", labels);
         return body;
     }
 
