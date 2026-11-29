@@ -100,3 +100,27 @@ B89 的 SQL 有一处要改：`insert into subject (code,label,origin,status,sor
 
 - **前端**：包 F 按 §1 的四条判据收口（B74 先说清「系统生成」到底指哪一态），包 C 按 §2 的边界做降级版；回执里的行号用**改后实测**，清单 §B 的 B-03 那句删掉。
 - **后端**：本轮无活。等 v1.32 契约（会话语义）出来再动，别提前给 `session` 加 `kind` 字段——字段名我会给。
+
+---
+
+## 6. 补充（2026-11-29 14:36）：环境已起，且「缺环境」不构成阻塞理由
+
+**取代 §4 的现状描述**（§4 里「Docker Desktop 没启动 / 全部未监听」已过时）。我现在把环境起好了：
+
+| 项 | 现状 |
+|---|---|
+| demo-db | Up (healthy)，宿主 15432，lyway 最大版本 **15**（select max(version::int)；直接 max(version) 是字符串比较会得到 9，别被它骗） |
+| 后端 | **已起**，8080，pid 10876，/actuator/health = {"groups":["liveness","readiness"],"status":"UP"}，档位 local |
+| 前端 vite | 5173，pid 9008（前端自己起的，未动） |
+| 活体抽查 | GET /api/meta/subjects 返回 3 项（MATH 40 题 / NETWORK 0 题 / TESTSUB 99）；GET /api/me/stats 六组键全零；GET /api/auth/me 带 createdAt + ole=ADMIN |
+
+**词表里已经有 TESTSUB（ACTIVE，sort_order=99）**——B89 的环境条件已经满足，直接跑 
+ode web/.tmp/ui-027.mjs 即可，**不用再插行**。跑完把测试学科停用：
+
+``sql
+update subject set status='DISABLED' where code='TESTSUB';
+``
+
+**纪律（写给两端，也是给我自己的）**：需要什么环境就自己起，沙箱拦了就带理由申请放宽再跑，**不要把「环境没起」写进回执当阻塞结论**。本项目真实发生过两次因此产生的假阻塞：一次是「开发库没有 ADMIN 账号」（其实 dmin_demo/admin12345 一直在），一次就是这次「Docker 没启动所以 B89/B90 做不了」——两次都是**探测方法不对 + 没申请放宽**，不是环境真的缺。回执里正确的写法是：「我探测到 X 不可用，我按 Y 方式申请/启动后重试，结果 Z」。
+
+**观察项**：card 从 23 涨到 **30** 张（前几轮探针造的），public_import_batch 仍是 11 行 / public_import_row 19 行。不影响验收；要清就按 demo/scripts/cleanup-import-batches.sql 跑，卡片不要手工删（有复习关联）。
