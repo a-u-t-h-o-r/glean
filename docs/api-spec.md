@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.36**（2026-11-29）
+> 版本：**v1.37**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -639,7 +639,7 @@ queued → running → done
   "questionCount": 3,
   "detectNote": null,
   "questions": [
-    { "id": 31, "orderIndex": 0, "subject": "MATH", "stemMd": "求 $\\lim_{x\\to 0}\\frac{\\sin x}{x}$", "stemBlocks": [], "splitConfidence": 0.94, "splitBbox": {"x": 0.05, "y": 0.10, "w": 0.90, "h": 0.18}, "solveState": "pending" },
+    { "id": 31, "orderIndex": 0, "subject": "MATH", "stemMd": "求 $\\lim_{x\\to 0}\\frac{\\sin x}{x}$", "stemBlocks": [], "splitConfidence": 0.94, "splitBbox": {"x": 0.05, "y": 0.10, "w": 0.90, "h": 0.18}, "solveState": "pending", "shortAnswer": null },
     { "id": 32, "orderIndex": 1, "subject": "MATH", "stemMd": "...", "stemBlocks": [], "splitConfidence": 0.42, "splitBbox": {"x": 0.05, "y": 0.30, "w": 0.90, "h": 0.22}, "solveState": "pending" },
     { "id": 33, "orderIndex": 2, "subject": "MATH", "stemMd": "...", "stemBlocks": [], "splitConfidence": null, "splitBbox": null, "solveState": "pending" }
   ],
@@ -658,6 +658,8 @@ queued → running → done
   - 拆题失败的**兜底不是报错**，而是 `needs_review`（PRD §3.3 可降级）。
   - 服务端在此端点内完成：存盘 → 视觉模型识图 → 拆题 → 建 page + N 条 question（`solveState=pending`）。**不自动求解**。
   - `Idempotency-Key` 命中时 `replayed=true` 且 `status_code=201`。
+  - **shortAnswer（v1.37）**：题目摘要新增只读字段，等于 question.short_answer——solveState=done 时是 inalAnswer 的首句（≤200 字），其余状态为 
+ull。用途：会话里的题目卡只显示这一行，不再为了看一眼答案去拉单题详情。
 
 #### `GET /api/pages/{pageId}`
 - 鉴权：用户（只能取自己的）
@@ -708,9 +710,10 @@ queued → running → done
 ```json
 { "items": [ { "id": 31, "pageId": 12, "orderIndex": 0, "subject": "MATH",
   "stemMd": "求 ...", "splitConfidence": 0.94, "splitBbox": {"x":0.05,"y":0.10,"w":0.90,"h":0.18},
-  "solveState": "done", "createdAt": "..." } ],
+  "solveState": "done", "shortAnswer": "选 C：$\ln b - \ln a$", "createdAt": "..." } ],
   "page": 1, "size": 20, "total": 1, "hasNext": false }
 ```
+- 说明（v1.37）：`items[]` 与 `POST /api/pages` 的 `questions[]` 是同一 `QuestionSummary`，同样带 `shortAnswer`（`done` 才有值）。前端**不得**为了显示答案去逐题调 `GET /api/questions/{id}`。
 
 #### `GET /api/questions/{questionId}`
 - 鉴权：用户
@@ -782,7 +785,8 @@ queued → running → done
 - 请求：
 ```json
 { "content": "第二步为什么能直接代入？", "anchors": { "questionId": 31, "stepNo": 2, "quote": "lim" } }
-- 请求字段（v1.32）：`content`（必填，非空、≤4000 字）、`anchors`（可选，追问定位）、`pageId`（可选，把一条**已拆好的页**挂到这条消息上，用于在会话里渲染题目卡；闲聊不传）
+- 请求字段（v1.32，v1.37 放宽）：`content`（≤4000 字）、`anchors`（可选，追问定位）、`pageId`（可选，把一条**已拆好的页**挂到这条消息上，用于在会话里渲染题目卡；闲聊不传）
+  - **`content` 可为空串（v1.37）**：仅当 `pageId` 非空时允许，语义是「**直接解答这一页**」——用户贴完图不该被迫再打一句废话。`content` 为空且 `pageId` 也为空 → `GLEAN-9001`（`details.fields.content`）。空内容消息落库时 `content_md=""`，前端气泡显示「已发送 1 页题目」类占位，不要渲染成空白气泡。
 - **`pageId` 是双写（v1.33）**：同一次请求产生的 USER 消息与它触发的 ASSISTANT 消息，两行的 `page_id` **相同**。前端无需自己配对，直接按当前消息的 `pageId` 取题即可；`pageId` 校验失败（不存在/非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**返回 JSON
 ```
 - 响应：`text/event-stream`，事件见 §6（`meta.intent` 为 `FOLLOWUP` 或 `CHAT`）
@@ -1626,6 +1630,7 @@ mock/
 | v1.34 | 2026-11-29 | **`/enums` 漂移与掌握度口径**（round-033 活体实测）：① §5.9 要求 `solveState` 含 `invalid`、`gateRule` 八值并与 §4.1 逐字一致（实测 5 值 / 4 值，派 A130）；② §5.5 写明沉淀列表**不含** `mastery`——掌握度属知识点维度，前端用 `GET /api/library/tree` 按 `knowledgePointIds` 映射（多知识点取最大、无值「—」），**不新增列表字段**。本版不含：`card.origin` 新值、单题 CRUD、学科种子扩容。 |
 | v1.35 | 2026-11-29 | **把 v1.34 的「实现漏项」改成「已补齐」**（round-034 复核）：§5.9 的 `solveState`/`gateRule` 段不再声称实现缺值，改为记录 A130 已补齐并有契约驱动用例 `EnumContractTest` 守着（实测 6 值 / 8 值）。口径不变：`/enums` 与 §4.1 冲突时改实现、不改断言。本版不含：任何字段/枚举变更。 |
 | v1.36 | 2026-11-29 | **验收集（033 交付 + 两处实现缺陷）**：① §5.3 增「`intent=CHAT` 不得发 `need_clarify`」——实测 `POST /api/sessions/{id}/messages` 在 CHAT 会话里对「求极限 lim sin3x/x」这种完整题面回 `need_clarify`（`你问的是哪一步？`），根因是 CHAT 复用了 `prompts/followup.md`；② §3.6 `split_bbox` 增「必须已裁剪到 `0~1`」——实测库内 506 条 bbox 有 6 条 `y+h>1`（本轮新增页 `813` 的 `orderIndex=4` 为 `y=1.08,h=0.22`）。本版不含：任何字段/枚举/错误码新增（两处都是实现要追平契约）。 |
+| v1.37 | 2026-11-29 | **对话即入口的两处补口（所有者验收现场）**：① §5.3 放宽 `content`——`pageId` 非空时允许空串，语义「直接解答这一页」，否则 `GLEAN-9001`；② §5.2 `QuestionSummary` 增只读 `shortAnswer`（= `question.short_answer`，`done` 时为首句 ≤200 字），会话题目卡用它显示答案，不再逐题拉详情。实测背景：贴图后 `canSend = draft.trim().length > 0` 导致「拆好了却发不出去」，且旧工作台的「全部解答」没有随 D-2′ 搬进对话，题卡永远停在 `pending`。本版不含：新增端点/错误码。 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。
