@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MarkdownView from '@/components/MarkdownView.vue'
+import AnswerIndexCard from '@/components/AnswerIndexCard.vue'
 import MethodRefsLine from '@/components/MethodRefsLine.vue'
 import {
   getQuestion,
@@ -333,7 +334,7 @@ async function giveUp(): Promise<void> {
     <div class="solve-head">
       <h1 class="glean-h1" tabindex="-1">
         {{ COPY.solve.questionTitlePrefix }}
-        <span v-if="question">#{{ question.orderIndex }}</span>
+        <span v-if="question">#{{ question.orderIndex + 1 }}</span>
       </h1>
       <div class="solve-head__meta">
         <el-tag v-if="question" class="solve-subject" size="small" effect="plain">{{ subjectLabelOf(question.subject) }}</el-tag>
@@ -400,7 +401,8 @@ async function giveUp(): Promise<void> {
           <p class="solve-bubble__text">{{ item.contentMd }}</p>
         </article>
         <article v-else class="glean-card solve-answer">
-          <MarkdownView :source="item.contentMd ?? ''" :anchor-key="item.id" />
+          <AnswerIndexCard :source="item.contentMd ?? ''" :section-key="item.id" />
+          <MarkdownView :source="item.contentMd ?? ''" :anchor-key="item.id" :section-key="item.id" />
           <MethodRefsLine :message-id="item.id" :refs="item.refs" />
         </article>
       </template>

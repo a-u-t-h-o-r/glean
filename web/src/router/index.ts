@@ -28,8 +28,17 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     component: AppLayout,
-    redirect: '/workbench',
     children: [
+      {
+        /**
+         * 收束页（B58 形态降级）：`/` 不再直接跳工作台。
+         * 这里只是「贴题入口 + 最近记录」，不是会话；真会话语义等契约 v1.32。
+         */
+        path: '',
+        name: 'home',
+        component: () => import('@/views/HomeView.vue'),
+        meta: { needsProfile: true, title: COPY.titles.home },
+      },
       {
         path: 'workbench',
         name: 'workbench',
@@ -70,9 +79,10 @@ const routes: RouteRecordRaw[] = [
         meta: { title: COPY.titles.sediment },
       },
       {
+        // B73：卡片列表不再是独立页面，统一收进「我的」页的卡片 tab
         path: 'cards',
         name: 'cards',
-        component: () => import('@/views/CardListView.vue'),
+        redirect: { path: '/me', query: { tab: 'cards' } },
         meta: { title: COPY.titles.cards },
       },
       {

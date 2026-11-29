@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, type Component } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Collection, Expand, Fold, Grid, Reading, Refresh, User, Warning } from '@element-plus/icons-vue'
+import { Expand, Fold, Grid, Reading, Refresh, User, Warning } from '@element-plus/icons-vue'
 import { COPY } from '@/utils/copy'
 import { useLibraryStore } from '@/stores/library'
 
@@ -21,11 +21,15 @@ interface NavItem {
   icon: Component
 }
 
+/**
+ * B73（refactor-consolidated-001 §3）：侧栏 6 项 → 5 项，卡片不再是独立入口。
+ * 卡片列表并入「我的」的第二个页签，`/cards` 由路由重定向到 `/me?tab=cards`；
+ * 这里删掉条目后仍有 `/cards/new`、`/cards/:cardId` 两个深链路由，所以 `COPY.nav.cards` 保留。
+ */
 const items: NavItem[] = [
   { name: 'workbench', path: '/workbench', label: COPY.nav.workbench, icon: Grid },
   { name: 'pending', path: '/pending', label: COPY.nav.pending, icon: Warning },
   { name: 'library', path: '/library', label: COPY.nav.library, icon: Reading },
-  { name: 'cards', path: '/cards', label: COPY.nav.cards, icon: Collection },
   { name: 'review', path: '/review', label: COPY.nav.review, icon: Refresh },
   { name: 'me', path: '/me', label: COPY.nav.me, icon: User },
 ]

@@ -6,6 +6,10 @@ import { ApiError } from '@/api/request'
 import { COPY } from '@/utils/copy'
 import type { CardSummary } from '@/api/types'
 
+/**
+ * 卡片列表面板（B73）：`/cards` 已重定向到 `/me?tab=cards`，列表不再是独立页面，
+ * 因此把它抽成组件，由「我的」页的卡片 tab 复用。
+ */
 const router = useRouter()
 
 const items = ref<CardSummary[]>([])
@@ -58,15 +62,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="glean-page card-list">
-    <header class="card-head">
-      <h1 class="glean-h1" tabindex="-1">{{ COPY.titles.cards }}</h1>
-      <router-link to="/cards/new">
-        <el-button type="primary" size="small">{{ COPY.cards.newCard }}</el-button>
-      </router-link>
-    </header>
-    <p class="card-intro">{{ COPY.cards.intro }}</p>
-
+  <div class="card-panel">
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="COPY.cards.loadFailed">
       <p class="card-error">{{ error.message }} <code>{{ error.code }}</code></p>
     </el-alert>
@@ -106,19 +102,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.card-intro {
-  margin: 4px 0 12px;
-  font-size: 13px;
-  color: var(--glean-text-muted);
-}
-
 .card-error {
   margin: 4px 0 0;
   font-size: 13px;

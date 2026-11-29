@@ -368,7 +368,7 @@ function pauseQueue(): void {
       <article v-for="question in questions" :key="question.id" class="question-item">
         <div class="question-item__head">
           <el-checkbox :value="question.id" :aria-label="COPY.workbench.mergeSelected" />
-          <span class="question-item__index">#{{ question.orderIndex }}</span>
+          <span class="question-item__index">#{{ question.orderIndex + 1 }}</span>
           <el-tag size="small" type="info">{{ question.subject }}</el-tag>
           <el-tag
             v-if="isLowSplitConfidence(question)"

@@ -175,7 +175,8 @@ public class FollowupService {
                     // 清理失败不影响已完成的响应
                 }
             }
-            registry.unregister(userId, emitter);
+            // A126 自查：闸门必须在这里一起释放（否则该用户后续 SSE 永久 3003）
+            release(userId, emitter);
             try {
                 emitter.complete();
             } catch (RuntimeException ignored) {
@@ -194,8 +195,14 @@ public class FollowupService {
         return messages.isEmpty() ? null : messages.get(0).getContentMd();
     }
 
+    /**
+     * 释放并发闸门（A126 自查发现）：`register/unregister` 只维护 emitter 集合，
+     * 闸门在 `solving` 另一张表里，早期只调 `unregister` 会让该用户**永久** 429 GLEAN-3003
+     * 直到进程重启。这里与 `SolveService` 对齐：unregister + releaseSolve 一起做。
+     */
     private void release(Long userId, SseEmitter emitter) {
         registry.unregister(userId, emitter);
+        registry.releaseSolve(userId);
     }
 
     private void send(SseEmitter emitter, String event, Map<String, Object> payload) {

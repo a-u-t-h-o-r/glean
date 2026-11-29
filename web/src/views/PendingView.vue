@@ -135,7 +135,7 @@ onMounted(() => {
       <article v-for="item in items" :key="item.id" class="pending-item">
         <header class="pending-item__head">
           <span class="pending-item__id">#{{ item.id }}</span>
-          <el-tag v-if="subjectLabel(item)" size="small" type="info">{{ subjectLabel(item) }}</el-tag>
+          <el-tag v-if="subjectLabel(item)" size="small" type="info" class="pending-item__subject">{{ subjectLabel(item) }}</el-tag>
           <el-tag size="small" type="warning">{{ COPY.pending.confidence }} {{ confidenceText(item) }}</el-tag>
           <span class="pending-item__spacer" />
           <el-button link size="small" @click="toggle(item.id)">

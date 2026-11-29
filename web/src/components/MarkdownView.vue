@@ -15,8 +15,13 @@ const props = withDefaults(
      * 传 messageId 即可保证批量队列里每题锚点不冲突。
      */
     anchorKey?: string | number | null
+    /**
+     * 传入后给每个标题挂稳定 id（`md-section-{key}-{i}`），供 `AnswerIndexCard` 跳转（B63）。
+     * 只挂 id，不改正文、不抽章节内容（口径 40：前端不解析正文语义）。
+     */
+    sectionKey?: string | number | null
   }>(),
-  { streaming: false, placeholder: '', anchorKey: null },
+  { streaming: false, placeholder: '', anchorKey: null, sectionKey: null },
 )
 
 const html = computed(() => renderMarkdown(props.source))
@@ -42,8 +47,20 @@ function resetAnchor(): void {
 function scan(): void {
   resetAnchor()
   const root = body.value
+  if (!root) return
+
+  // B63：给每个标题挂稳定 id，供 AnswerIndexCard 跳转；只挂 id，不动正文
+  if (props.sectionKey !== null) {
+    const all = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3'))
+    all.forEach((el, index) => {
+      el.id = `md-section-${props.sectionKey}-${index}`
+      // 索引卡在滚动容器顶部吸顶，留出它的高度，跳转后标题不会被盖住
+      el.style.scrollMarginTop = '46px'
+    })
+  }
+
   const id = anchorId.value
-  if (!root || !id) return
+  if (!id) return
   const headings = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3'))
   const target = headings.find((el) => (el.textContent ?? '').trim().startsWith(COPY.solve.finalAnswerHeading))
   if (!target) return
@@ -61,10 +78,12 @@ function reveal(): void {
   flashTimer = window.setTimeout(() => target.classList.remove('answer-anchor--flash'), 1200)
 }
 
+const needsScan = () => !props.streaming && (anchorId.value !== null || props.sectionKey !== null)
+
 watch(
-  [() => props.streaming, () => props.source, anchorId],
+  [() => props.streaming, () => props.source, anchorId, () => props.sectionKey],
   async () => {
-    if (props.streaming || anchorId.value === null) {
+    if (!needsScan()) {
       resetAnchor()
       return
     }
@@ -75,7 +94,7 @@ watch(
 )
 
 onMounted(async () => {
-  if (props.streaming || anchorId.value === null) return
+  if (!needsScan()) return
   await nextTick()
   scan()
 })

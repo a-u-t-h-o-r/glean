@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.31**（2026-11-28）
+> 版本：**v1.32**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -227,7 +227,9 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `id` `id` | bigint PK | ✓ | |
-| `session_id` `sessionId` | bigint FK | ✓ | |
+| ` session_id ` sessionId | bigint FK | ✓ | |
+| ` page_id ` pageId | bigint FK→page NULL | | 该条消息挂的拆题页（**v1.32 新增**）；只有显式挂了 pageId 的消息有值，其余为 
+ull |
 | `parent_message_id` `parentMessageId` | bigint NULL | | 追问链指针；顶层为 null |
 | `role` `role` | varchar(12) | ✓ | `USER` \| `ASSISTANT` \| `SYSTEM` |
 | `content_md` `contentMd` | text | ✓ | 流式结束后写全量；流式中为已产出部分 |
@@ -371,7 +373,9 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `id` `id` | bigint PK | ✓ | |
-| `session_id` `sessionId` | bigint FK | ✓ | |
+| ` session_id ` sessionId | bigint FK | ✓ | |
+| ` page_id ` pageId | bigint FK→page NULL | | 该条消息挂的拆题页（**v1.32 新增**）；只有显式挂了 pageId 的消息有值，其余为 
+ull |
 | `review_item_id` `reviewItemId` | bigint FK | ✓ | |
 | `result` `result` | varchar(16) | ✓ | `AGAIN` \| `HARD` \| `GOOD` \| `EASY` |
 | `mastery_before` / `mastery_after` `masteryBefore`/`masteryAfter` | smallint | ✓ | 0–3 |
@@ -778,9 +782,10 @@ queued → running → done
 - 请求：
 ```json
 { "content": "第二步为什么能直接代入？", "anchors": { "questionId": 31, "stepNo": 2, "quote": "lim" } }
+- 请求字段（v1.32）：`content`（必填，非空、≤4000 字）、`anchors`（可选，追问定位）、`pageId`（可选，把一条**已拆好的页**挂到这条消息上，用于在会话里渲染题目卡；闲聊不传）
 ```
 - 响应：`text/event-stream`，事件见 §6（`meta.intent` 为 `FOLLOWUP` 或 `CHAT`）
-- 特有错误：`GLEAN-3001`（会话不存在）、`GLEAN-3002`（会话已归档）、`GLEAN-3003`（并发：同用户已有求解在跑，`details.retryAfter`＝整数秒）
+- 特有错误：`GLEAN-3001`（会话不存在）、`GLEAN-3002`（会话已归档）、`GLEAN-3003`（并发：同用户已有求解在跑，`details.retryAfter`＝整数秒）、**`GLEAN-2006`（v1.32：`pageId` 不存在或不是本人的页）**、**`GLEAN-2009`（v1.32：`pageId` 指向的页 `status` 不是 `parsed`）**
 - 指代不明**不返回错误包**：改发 `need_clarify` 事件后正常 `done`（HTTP 200，消息 `status="clarify"`）。`GLEAN-3004` 仅作语义占位保留，实际不下发（v1.9）
 - 说明：
   - 意图判定（PRD §4-M2）在此端点内完成；`CHAT` 模式的回答**不得**触发沉淀抽取（AC-07）。
@@ -791,7 +796,7 @@ queued → running → done
 - 查询：`afterMessageId`（可选，做增量拉取）、`page`、`size`
 - 响应 `200`：分页包，`items[]` 为消息：
 ```json
-{ "id": 401, "sessionId": 88, "parentMessageId": 400, "role": "ASSISTANT",
+{ "id": 401, "sessionId": 88, "parentMessageId": 400, "pageId": null, "role": "ASSISTANT",
   "contentMd": "第二步可以直接代入，因为 ...", "anchors": {"stepNo":2},
   "quality": {"symbolCheck":true,"optionCheck":null,"multiSolveConsistent":true,"passed":true},
   "refs": [{"type":"publicQuestion","id":7,"title":"同类题"}],
@@ -1339,6 +1344,8 @@ data: {"code":"GLEAN-3005","message":"模型响应超时，请重试"}
 
 前端据此判断：`response.ok === false` 则按 HTTP 错误处理；`response.ok === true` 则不解析 JSON，直接进流解析器。
 
+**错误响应一律是 `application/json`，与请求的 `Accept` 无关（v1.32）**：客户端只发 `Accept: text/event-stream` 时，首字节前的失败也必须拿到完整 JSON 错误包（四键 `code/message/details/traceId`），不得是空体、不得是 `500`。前端据此可以删掉「空体 500」这类兜底分支。
+
 ### 6.5 断线语义
 
 - **不续传**：连接断开后不能恢复同一流。
@@ -1607,6 +1614,7 @@ mock/
 | v1.29 | 2026-11-28 | **对话式 / 卡片来源 / 个人统计 / 学科元数据入契约**（为统一派发批次 `docs/agent-todos-026.md` 锁字段）：① `POST /api/pages` 增 **`text` 入参**（≤4000 字，与 `file` **二选一**；无图时 `source=PASTE`），`page.image_path` 改为可空，两类冲突或超长 → `GLEAN-2009`；**并纠正 v1.27 的措辞**：文本建页用已有的 `PASTE`，**不引入 `TEXT` 值、无需迁移**；② `question` 增 **`short_answer`**（varchar(200)，`done` 时由服务端从 `final_answer` 抽首句，抽不出即 `null`）；③ `card` 增 **`origin`**（`MANUAL`/`SEDIMENT`/`SUGGEST`，服务端写入）+ §4.1 新增 `cardOrigin` 枚举；④ 新增 **`PATCH /api/questions/{questionId}/subject`**（用户改自己的学科，幂等，`GLEAN-2009` 非法/`GLEAN-2006` 不存在）；⑤ 新增 **`GET /api/meta/subjects`**（非管理员只读词表，仅 `ACTIVE`）；⑥ 新增 **`GET /api/me/stats`**（「我的」页唯一来源，六组派生统计，空账号返回全零对象）。端点 65 → **68**；§7 标题漏改的「40 个」一并纠正为 **42**。**本版不含**：学科自动识别接线（`SubjectResolver`，v1.30）、学科种子补到 10 项（等管理页验收）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.29 |
 | v1.30 | 2026-11-28 | **统一批次 026 追认（A117–A123）+ 三处过时表述纠正**（核实 `docs/backend-todos-026-impl-001.md`、`docs/agent-todos-026-impl-001.md`，并自查代码、库内数据、22:14 测试（74 例 / 0 失败 / 11 跳过）与活体探针）：① **A117 写入 §5.10 preview**——同 `sha256` 已有 `validated` 批次时先删旧批次与其行再建新批，同文件反复预检只留最新审计（实测 `smoke-good.csv` 6 次预检后仅存 1 条 `validated`，`rolled_back` 9 条历史保留）；② **A123 写入 §5.2**——学科自动判定按 `glean.ai.subject-keywords` 逐题匹配，唯一命中且 `ACTIVE` 才改写，多命中/零命中一律保持请求值；③ §3.11 `card.origin` 的 `SUGGEST` 明确为**内存指纹**（30 分钟、重启即失效），重启后降级 `MANUAL` 属预期；④ 删掉 §5.10 顶部「本组不含导入三端点、A110–A112 未实现」的过时段落（v1.27 已实现，本组 10 个）；⑤ 追认已落实现并用活体验证：`POST /api/pages` 的 `text`（201 / `questionCount=2` / 无图三列 `null` / `source=PASTE`）、`question.shortAnswer`（穷举 8 条均为「答案段首句」，其中 `极限值为 \\$` 是解答原文本身，非抽取截断）、`GET /api/me/stats`（六组键全中，空账号全零）、`GET /api/meta/subjects`（只返 `ACTIVE`、按 `sortOrder`）、`PATCH /api/questions/`{id}`/subject`（`GLEAN-2006`→404、`GLEAN-1006`→403、`GLEAN-2009`→400，均实测）。**本版不含**：学科种子补到 10 项（等管理页验收）、`card.origin` 指纹持久化（A124 待裁决）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.30 |
 | v1.31 | 2026-11-28 | **响应走查清单 `docs/acceptance-checklist-001.md` §B：三处澄清（不新增功能）** —— ① §5.1 `GET /api/auth/me` 补明「`createdAt`（注册时间）与 `role` **都已下发**，前端可直接展示」；② §3.7 `gate_report` 补明「`reason` 是**纯文本**，可能夹带选项原文或畸形 LaTeX（实测 `极限值为 \$`），前端按原文展示、不当公式渲染、不据此反推答案」；③ §5.10 补明「`summary.unchanged`（汇总层五键）与 `rows[].action=skip`（行层四值）是**两层字段**，不得互替互校」。对应 §B 的三条误报：B-02（卡片来源看不到——前端 `CardListView.vue:85` / `CardDetailView.vue:145` 已渲染三态徽标、库内 23 张卡含 `SUGGEST` 2 张）、B-03（「契约写 `skip`」过时）、B-07（`MeResponse` 早就有 `createdAt`/`role`，真问题是 `ProfileView.vue` 没展示）。**本版不含**：`card.origin=SUGGEST` 落表（A124 判不落，要做从 V16 起）、题号从 1 起（B-08 待裁决，建议前端显示层 `orderIndex+1`、契约不动）、单题 CRUD（B-05 未做）、学科管理页面（B-06 有 API 无页面） |
+| v1.32 | 2026-11-29 | **A126 错误响应固化 + B59 解阻（`message.pageId`）**（核实 `docs/backend-a126-sse-error-json-001.md`、`docs/refactor-consolidated-delivery-001.md`，并自跑 `mvnw -B test` = 77 tests / 0 failures / 11 skipped、活体三连追问 200×3、前端三闸门 typecheck+check:copy+build 全过）：① **§6.4 补明「错误响应一律 `application/json`，与请求的 `Accept` 无关」**——`GlobalExceptionHandler` 已改为绕开内容协商直写 JSON（`isCommitted` 保护、保留 `Retry-After` 与 `X-Trace-Id`），`Accept: text/event-stream` + 空 `content` 实测 `400` + 四键 JSON（修复前是 `500` 空体）；② 同轮修掉**追问端点漏释放并发闸门**（`FollowupService` 只 `unregister` 不 `releaseSolve` → 该用户此后永久吃 `GLEAN-3003`，只能重启恢复），新增 `SseGateTest` 三例把缺陷形状固定成测试；③ **§3.6 `message` 新增 `page_id`、§5.3 请求新增可选 `pageId`、消息响应补 `pageId`**——解阻 B59「拆题结果进消息内卡片」：`pageId` 不存在或非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`；表数不变（22），字段 +1。**本版不含**：`session.kind`（`mode` 已够用，不引入同义字段）、`card.origin` 新枚举值（B74 无数据源，不造假徽标）、B-09 页签历史策略（保持 `replaceState`，并撤回 029 §1 里「后退回到上一个 tab」那条与「不新增历史条目」互斥的要求） |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

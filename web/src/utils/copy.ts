@@ -16,6 +16,7 @@ export const COPY = {
   },
 
   titles: {
+    home: '今天要拆的题',
     workbench: '工作台',
     solve: '解题',
     pending: '待定区',
@@ -39,6 +40,46 @@ export const COPY = {
     openMenu: '打开菜单',
     closeMenu: '关闭菜单',
     railTitle: '上下文',
+  },
+
+  /**
+   * 首页（B58）。契约 v1.31 已有 `POST /api/sessions {mode:'CHAT'}` 与
+   * `POST /api/sessions/{id}/messages`，所以首页是真会话：消息全部来自服务端 SSE，
+   * 没有打字机、没有模拟气泡。图片仍走工作台拆题（契约还没有 message.pageId）。
+   */
+  home: {
+    title: '今天要拆的题',
+    intro: '贴一段题目文字，或传一张截图，拆开逐题解。',
+    textLabel: '题目文字',
+    textPlaceholder: '把题目文字贴在这里，可以一次贴多道',
+    textCountMid: ' / 4000 字',
+    textEmpty: '题目内容不能为空',
+    textTooLong: '一次最多 4000 字',
+    submit: '开始拆题',
+    submitting: '正在提交',
+    submitFailed: '提交失败',
+    recentTitle: '最近记录',
+    recentEmpty: '还没有记录，先拆一道题试试。',
+    recentFailed: '最近记录暂时取不到',
+    recentRetry: '重试',
+    openQuestion: '打开',
+    chatTitle: '问一句',
+    chatIntro: '不知道从哪下手，就直接问；要拆整页题，用下面的传图。',
+    chatPlaceholder: '比如：这道题的第一步为什么可以直接代入？',
+    chatSend: '发送',
+    chatSending: '正在回答',
+    chatEmpty: '还没有对话记录，先说一句试试。',
+    chatFailed: '回答没能完成，可以再发一次。',
+    chatClarify: '需要你说清一点',
+    chatNewSession: '新开一段',
+    chatSessionsTitle: '之前的对话',
+    chatSessionsEmpty: '还没有对话',
+    chatYou: '你',
+    chatAssistant: '解答',
+    chatThinking: '正在检索与解答',
+    chatImageEntry: '传图拆题',
+    chatImageHint: '图片仍走工作台：拆完逐题解，结果在那里看。',
+    streamStopped: '已停止',
   },
 
   auth: {
@@ -196,6 +237,8 @@ export const COPY = {
     // B40：流式结束后定位「## 最终答案」小节用；只做可见性，不抽取正文（口径 40）
     finalAnswerHeading: '最终答案',
     jumpToAnswer: '跳到最终答案',
+    // B63：答案索引卡标题（只列答案里的二级标题，不解读正文）
+    indexTitle: '跳到小节',
     questionTitlePrefix: '题目',
     noSession: '这道题还没有解答记录',
     emptyAnswer: '暂时没有可显示的解答',
@@ -469,6 +512,7 @@ export const COPY = {
     sedimentsLabel: '沉淀',
     sedimentsHint: '含待确认',
     cardsLabel: '卡片',
+    cardsHint: '已建卡片',
     reviewsLabel: '复习',
     reviewsHint: '今天到期',
     reviewsCompleted: '近 7 天完成',
@@ -480,6 +524,26 @@ export const COPY = {
     unitSuffix: ' 道',
     cardUnitSuffix: ' 张',
     dayUnitSuffix: ' 天',
+    createdAtLabel: '注册时间',
+    createdAtUnknown: '—',
+    roleBadgeAdmin: '管理员',
+    tabStats: '统计',
+    tabCards: '卡片',
+    statsUnavailable: '—',
+    solvedLabel: '已解',
+    pendingLabel: '待确认',
+    dueLabel: '今日到期',
+    masteredLabel: '已掌握',
+    streakLabel: '连续天数',
+    cardsTabNew: '新建卡片',
+    cardsTabEmptyHint: '还没有卡片，可以从沉淀详情页收进卡片。',
+    totalQuestionsHint: '全部题目',
+    solvedHint: '解过的题',
+    totalSedimentsHint: '全部沉淀',
+    pendingHint: '闸门已过待确认',
+    dueHint: '今天到期',
+    masteredHint: '掌握的知识点',
+    streakHint: '近 7 天有练习',
   },
 
   /** 管理台（refactor-consolidated-001.md 包 B：B76 骨架 / B77 看板） */
