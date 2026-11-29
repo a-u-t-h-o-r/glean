@@ -108,3 +108,12 @@
 - 五波派发与逐条判据见 **`docs/agent-todos-031.md`**（波 0 B93 → 波 1 A127/A128+B92 → 波 2 A129+B95 → 波 3 B67–B70 → 波 4 A104+B74 → 波 5 清账）。
 - 我核到的两套真相（本轮重点）：`MetaController` 的 `/api/meta/enums` 仍硬编码 `subject:[MATH, NETWORK]`；前端仍有 `types.ts` 的 `'MATH'|'NETWORK'` 与 `upload.ts` 的 `ref('MATH')`。已由 A129/B95 收口。
 - **`CardAutoTask` 类不存在** → A104 未做，B74 徽标因此一直没有数据源（此前判「不落」是基于「没有自动建卡」这个事实，本轮随 A104 一起解禁）。
+
+## 10. 更新（2026-11-29 17:56，round-033 核实之后）
+
+**人日**：≈ **18.4 / 19.3（95%）**，工作树干净，提交 `3355eb6`。
+
+- **五波全部交付完毕并被核实**：wave0 B93、wave1 A127/A128+B92、wave2 A129+B95、wave3 B67–B70、wave4 A104+B74。核实依据见 `docs/agent-todos-032.md §0`（代码行 + 库内 `flyway=17` / `message.page_id is not null=10` / `card` 三来源计数 + 我自跑 `78/0/0/1（GLEAN_DB_TESTS=true）` + 三闸门 `index-_AtN304l.js` gzip 368.67 kB）。
+- **剩余 0.9 人日**：`A130`（`/api/meta/enums` 的 `solveState` 缺 `invalid`、`gateRule` 缺四条可选规则，属真实漂移）+ `B96`（沉淀列表掌握度改成「按知识点掌握度映射」，并改掉那句错文案「进详情查看」）+ `B97`（两处过时注释，随 B96 一起交）。派发见 `docs/agent-todos-032.md`。
+- **B89/B90 至今没有回执**：库内 `TESTSUB` 曾 ACTIVE 现已删/禁用，说明有人跑过收尾但没交证据；`docs/agent-todos-031.md §2` 波 0 的这条仍算欠账。
+- **环境**：8080 = pid 7404（另一侧实例，含 V17 代码）、5173 = pid 9008、`demo-db` 在跑；我本轮探针造的数据已清（`page` 762 行回到原值、`message.page_id` 非空 10 行、会话 277 已删）。
