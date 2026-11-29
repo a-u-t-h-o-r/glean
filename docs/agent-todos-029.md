@@ -124,3 +124,38 @@ update subject set status='DISABLED' where code='TESTSUB';
 **纪律（写给两端，也是给我自己的）**：需要什么环境就自己起，沙箱拦了就带理由申请放宽再跑，**不要把「环境没起」写进回执当阻塞结论**。本项目真实发生过两次因此产生的假阻塞：一次是「开发库没有 ADMIN 账号」（其实 dmin_demo/admin12345 一直在），一次就是这次「Docker 没启动所以 B89/B90 做不了」——两次都是**探测方法不对 + 没申请放宽**，不是环境真的缺。回执里正确的写法是：「我探测到 X 不可用，我按 Y 方式申请/启动后重试，结果 Z」。
 
 **观察项**：card 从 23 涨到 **30** 张（前几轮探针造的），public_import_batch 仍是 11 行 / public_import_row 19 行。不影响验收；要清就按 demo/scripts/cleanup-import-batches.sql 跑，卡片不要手工删（有复习关联）。
+
+---
+
+## 7. 补充（2026-11-29 14:55）：B58 解阻——会话语义**本来就有**，我上一轮的判断是错的
+
+我上一轮写「契约没有会话语义，B58 等 v1.32」，**这个前提不成立**。契约里 POST /api/sessions（mode=CHAT）从早期版本就在（docs/api-spec.md:811-819），mode 词表早就含 CHAT（:219、:491）。我按 §2 的「不建 session」禁令把它挡住的理由站不住——那条禁令只对「降级版首页」成立，不是对能力上限的判断。
+
+**我刚才自己跑通的活体证据**（后端 pid 10876，档位 local 真模型）：
+
+| 步骤 | 实测结果 |
+|---|---|
+| POST /api/sessions {"mode":"CHAT","title":"..."} | 201 {"id":258,"mode":"CHAT","title":"..."} |
+| POST /api/sessions/258/messages {"content":"1+1 等于几？"} | 真 SSE：event:meta（{sessionId,messageId,questionId:null,intent:"CHAT"}）→ event:status×3（etrieving/solving）→ event:delta**×31** → event:done |
+| GET /api/sessions/258/messages | 两条历史：USER(id 260) + ASSISTANT(id 261)，带 	okensIn:319 / tokensOut:73 / model:"deepseek-v4.1-flash" / status:"done" |
+| GET /api/sessions?mode=CHAT | {items:[{id,mode,title,questionId:null,lastActiveAt,messageCount}],page,size,total,hasNext} |
+
+**结论：B58 现在就能做真会话首页，不必等 v1.32。** v1.32 要加的 session.kind、message.pageId 只是把消息**绑到具体 page**，属于增强，不是对话的前提。
+
+### 7.1 但有一个必须先堵的洞（后端）
+
+POST /api/sessions/{id}/messages 的错误路径**分两种表现**：
+
+- 客户端 Accept: */* → 400 + JSON {"code":"GLEAN-9001","details":{"fields":{"content":"追问内容不能为空"}}} ✓ 正确
+- 客户端 Accept: text/event-stream（**真 SSE 客户端就是只发这一个**）→ **500 + Content-Length: 0 空体** ✗
+
+根因：@Valid 失败 → GlobalExceptionHandler#handleBadRequest 想写 JSON，但请求只接受 	ext/event-stream → HttpMediaTypeNotAcceptableException → 升级成 500 空体。这与 v1.21 §6.4「首字节前的业务异常必须落成普通 4xx + JSON」冲突，**属实现缺陷，契约不用改**（契约那条本来就是对的）。
+
+**A126（后端，必做）**：让这个端点的错误响应无视 Accept 一律写 JSON —— 在 @ExceptionHandler 里显式 esponse.setContentType("application/json;charset=UTF-8") 并用 esponse.getWriter() 写出，或在 SSE 端点入口先做同步校验、校验失败时直接 	hrow 一个带 produces 兜底的异常。判据：用 Accept: text/event-stream 发空 content，必须得到 400 + 完整 JSON（code/message/details.fields/traceId 四键齐），**不是 500、不是空体**。同一个坑要顺手自查 POST /api/questions/{id}/solve 与追问以外所有 SSE 端点。
+
+### 7.2 前端做真会话首页的三条边界
+
+1. **请求头**：在 A126 修好之前，SSE 请求的 Accept 用 */*（或 	ext/event-stream, application/json），别只发 	ext/event-stream，否则用户看到的是「500 空体」这种无从解释的失败。
+2. **不需要的字段**：CHAT 会话的 questionId 恒为 
+ull、nchors 恒为 []，别去伪造 questionId，也别把 nchors 当必填。
+3. **文案**：上一轮 §2 的「文案不出现对话/聊天/AI 助手」**作废**——那时是假会话才禁；现在有真会话了，用「对话」「追问」都是如实的。仍然禁止的是**假流式**（打字机效果、假「正在思考」）：delta 事件必须真的来自服务端。
