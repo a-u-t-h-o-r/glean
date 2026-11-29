@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.35**（2026-11-29）
+> 版本：**v1.36**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -201,7 +201,7 @@
 | `stem_blocks` `stemBlocks` | jsonb | | 结构块（可空）：`[{type:"text"\|"formula"\|"table"\|"image", ...}]` |
 | `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**）；前端**不得**自行截断正文伪造 |
 | `split_confidence` `splitConfidence` | numeric(3,2) | | **只读**（v1.23）：识图阶段该题的模型自评置信度 0~1 两位小数；`null` = 未提供。用于前端提示「识别可能有误」与人工优先核对，**不参与任何自动判定** |
-| `split_bbox` `splitBbox` | jsonb | | **只读**（v1.23）：识图阶段该题在原图上的相对位置 `{x,y,w,h}`（0~1 比例，x/y 为左上角）；`null` = 未提供。可用于框选对话框的初始区域 |
+| `split_bbox` `splitBbox` | jsonb | | **只读**（v1.23）：识图阶段该题在原图上的相对位置 `{x,y,w,h}`（0~1 比例，x/y 为左上角）；`null` = 未提供。可用于框选对话框的初始区域。**必须已被裁剪到 `0~1`**（v1.36）：实现若拿到 `y+h>1` 越界值须 clamp，前端不得收到越界坐标 |
 | `solve_state` `solveState` | varchar(20) | ✓ | `pending`\|`running`\|`done`\|`skipped`\|`failed`\|`invalid`（v1.16 新增：题面经复核确认不足，本题作废、不生成沉淀） |
 | `error_message` `errorMessage` | text | | 失败原因（可展示） |
 | `merged_from` `mergedFrom` | jsonb | | 若由合并产生：`[原 id...]` |
@@ -791,6 +791,9 @@ queued → running → done
 - 说明：
   - 意图判定（PRD §4-M2）在此端点内完成；`CHAT` 模式的回答**不得**触发沉淀抽取（AC-07）。
   - 若判定为 `FOLLOWUP` 且指代失败 → 发 `need_clarify` 而不是猜（PRD §5-F2）。
+- **intent=CHAT 不得发 
+eed_clarify（v1.36）**：CHAT 是没有题面的独立提问，「你问的是哪一步」在这条路径上没有意义；实现必须给 delta 答案。前端收到 intent=CHAT 的 
+eed_clarify 时按**实现缺陷**处理（照常渲染气泡，但请把该条记入问题清单）。
 
 #### `GET /api/sessions/{sessionId}/messages`
 - 鉴权：用户
@@ -1622,6 +1625,7 @@ mock/
 | v1.33 | 2026-11-29 | **剩余任务一次派发前的三处契约锁定**（对应 `docs/agent-todos-031.md` 的五波派发）：① §5.3 写明 **`pageId` 双写**——同一次请求产生的 USER 与 ASSISTANT 两行 `page_id` 相同，前端无需自己配对；`pageId` 校验（不存在/非本人 → `GLEAN-2006`、页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**落成 JSON；② §3.11 `origin` 与 §4.1 `cardOrigin` 增**第四值 `AUTO`**（A104 每日 04:30 自动建卡、门槛 `pending`+`confirmed` ≥ 3，**落库持久**，与 `SUGGEST` 的内存指纹不是一回事）；③ §5.9 `GET /api/meta/enums` 的 `subject` 与 `labels.subject` **必须由词表 `ACTIVE` 项按 `sortOrder` 生成**，其余枚举仍允许前端静态维护（实测实现仍硬编码 `[MATH, NETWORK]`，已派 A129）。端点 68 / 表 22 不变。**本版不含**：学科种子补到 10 项（等管理页验收后再补）、单题 CRUD（B-05）、`session.kind`（`mode` 已够用） |
 | v1.34 | 2026-11-29 | **`/enums` 漂移与掌握度口径**（round-033 活体实测）：① §5.9 要求 `solveState` 含 `invalid`、`gateRule` 八值并与 §4.1 逐字一致（实测 5 值 / 4 值，派 A130）；② §5.5 写明沉淀列表**不含** `mastery`——掌握度属知识点维度，前端用 `GET /api/library/tree` 按 `knowledgePointIds` 映射（多知识点取最大、无值「—」），**不新增列表字段**。本版不含：`card.origin` 新值、单题 CRUD、学科种子扩容。 |
 | v1.35 | 2026-11-29 | **把 v1.34 的「实现漏项」改成「已补齐」**（round-034 复核）：§5.9 的 `solveState`/`gateRule` 段不再声称实现缺值，改为记录 A130 已补齐并有契约驱动用例 `EnumContractTest` 守着（实测 6 值 / 8 值）。口径不变：`/enums` 与 §4.1 冲突时改实现、不改断言。本版不含：任何字段/枚举变更。 |
+| v1.36 | 2026-11-29 | **验收集（033 交付 + 两处实现缺陷）**：① §5.3 增「`intent=CHAT` 不得发 `need_clarify`」——实测 `POST /api/sessions/{id}/messages` 在 CHAT 会话里对「求极限 lim sin3x/x」这种完整题面回 `need_clarify`（`你问的是哪一步？`），根因是 CHAT 复用了 `prompts/followup.md`；② §3.6 `split_bbox` 增「必须已裁剪到 `0~1`」——实测库内 506 条 bbox 有 6 条 `y+h>1`（本轮新增页 `813` 的 `orderIndex=4` 为 `y=1.08,h=0.22`）。本版不含：任何字段/枚举/错误码新增（两处都是实现要追平契约）。 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

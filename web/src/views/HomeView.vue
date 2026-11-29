@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MarkdownView from '@/components/MarkdownView.vue'
@@ -9,10 +9,11 @@ import { streamMessage } from '@/api/questions'
 import { createSession, listMessages, listSessions, type SessionSummary } from '@/api/sessions'
 import { ApiError } from '@/api/request'
 import type { SessionMessage } from '@/api/types'
+import { useUploadStore } from '@/stores/upload'
 import { COPY } from '@/utils/copy'
 
 /**
- * 首页会话（B58 / B59 / B63 / B64 / B65 / B66）。
+ * 首页 = 唯一主界面（033 D-2′ §7.1：工作台并入对话）。
  *
  * 数据全部来自服务端，没有一处本地伪造：
  * - 建会话：`POST /api/sessions {mode:'CHAT'}`（api-spec §5.4，只有闲聊才用这个端点）；
@@ -20,15 +21,16 @@ import { COPY } from '@/utils/copy'
  * - 历史：`GET /api/sessions/{id}/messages`，刷新后原样回来；
  * - 会话列表：`GET /api/sessions`。
  *
- * 拆题结果要进会话就靠 `message.pageId`（契约 §5.3 v1.33 已下发）：工作台「就这页提问」会把
- * `?pageId=` 带到这里，发送时随消息一起提交，助手气泡下方由 `MessagePageCard` 渲染这一页的题。
- * 不带 `pageId` 时不做任何假装——没有卡片位，也不编造拆题结果。
+ * 拆题能力（原工作台）搬进 composer：选图 / 拍照 / 贴题都走 `POST /api/pages` 建页，
+ * 建好后把 pageId 挂到**下一条**消息上（契约 §5.3 v1.33 双写），助手气泡下方由
+ * `MessagePageCard` 渲染这一页的题。没建页的纯聊天不会产生任何 `POST /api/pages`。
  */
 
 const TEXT_LIMIT = 4000
 
 const router = useRouter()
 const route = useRoute()
+const upload = useUploadStore()
 
 const sessions = ref<SessionSummary[]>([])
 const sessionsLoading = ref(false)
@@ -39,8 +41,8 @@ const messages = ref<SessionMessage[]>([])
 const messagesLoading = ref(false)
 
 /**
- * 从工作台「就这页提问」跳过来时带的页（B92）：挂到这条消息上，
- * 后端会把 USER 与 ASSISTANT 两行的 page_id 写成同值（契约 §5.3 v1.33）。
+ * 待挂页（B92 / D-2′）：`?pageId=` 带进来，或由 composer 里刚建好的页写入。
+ * 发送时随消息提交，发完即摘掉——不让后面每条消息都挂同一页。
  */
 const attachedPageId = ref<number | null>(readPageIdFromQuery())
 
@@ -68,6 +70,101 @@ const canSend = computed(
 
 const hasMessages = computed(() => messages.value.length > 0)
 
+/* ---------------- composer 里的拆题入口（原工作台能力） ---------------- */
+
+const fileInput = ref<HTMLInputElement | null>(null)
+const cameraInput = ref<HTMLInputElement | null>(null)
+const textOpen = ref(false)
+const textDraft = ref('')
+
+const textLength = computed(() => textDraft.value.length)
+const textTooLong = computed(() => textLength.value > TEXT_LIMIT)
+const textCanSubmit = computed(
+  () => textDraft.value.trim().length > 0 && !textTooLong.value && !upload.busy,
+)
+
+/** 建页中：三个入口都禁用，但不锁整个页面（9004 退避只禁上传按钮，§7.9） */
+const canAttach = computed(() => !upload.busy && !sending.value)
+const attachError = computed(() => {
+  const error = upload.error
+  return error ? `${error.message}（${error.code}）` : null
+})
+
+function pickImage(): void {
+  fileInput.value?.click()
+}
+
+function takePhoto(): void {
+  cameraInput.value?.click()
+}
+
+async function onFilePicked(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  await attachImage(file, input === cameraInput.value ? 'CAPTURE' : 'UPLOAD')
+}
+
+/** 建页成功后把 pageId 挂到下一条消息上 */
+async function attachImage(file: File, source: 'UPLOAD' | 'CAPTURE'): Promise<void> {
+  if (!canAttach.value) return
+  await upload.start(file, source)
+  syncAttachedPage()
+}
+
+function syncAttachedPage(): void {
+  const pageId = upload.page?.pageId
+  if (!pageId) return
+  attachedPageId.value = pageId
+  ElMessage.success(COPY.home.attachReady)
+}
+
+function openTextDialog(): void {
+  if (!canAttach.value) return
+  textOpen.value = true
+}
+
+async function submitText(): Promise<void> {
+  const text = textDraft.value.trim()
+  if (!text || textTooLong.value) return
+  await upload.startText(text)
+  if (upload.page) {
+    syncAttachedPage()
+    textOpen.value = false
+    textDraft.value = ''
+  }
+}
+
+/** 截图直接粘进来（原工作台 onPaste 的行为） */
+function onPaste(event: ClipboardEvent): void {
+  const items = event.clipboardData?.items
+  if (!items || !canAttach.value) return
+  for (const item of items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) {
+        event.preventDefault()
+        void attachImage(file, 'UPLOAD')
+        return
+      }
+    }
+  }
+}
+
+function onDrop(event: DragEvent): void {
+  const file = event.dataTransfer?.files?.[0]
+  if (!file || !file.type.startsWith('image/')) return
+  event.preventDefault()
+  void attachImage(file, 'UPLOAD')
+}
+
+function onDragOver(event: DragEvent): void {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+}
+
+/* ---------------- 会话 ---------------- */
+
 function messageOf(cause: unknown): string {
   if (cause instanceof ApiError) return `${cause.message}（${cause.code}）`
   if (cause instanceof Error) return cause.message
@@ -92,6 +189,8 @@ async function loadSessions(): Promise<void> {
 }
 
 async function openSession(sessionId: number): Promise<void> {
+  // 会话 id 落在 URL 上（replace，不新增历史），这样从题目详情返回或刷新都能回到同一段对话
+  syncSessionQuery(sessionId)
   if (activeSessionId.value === sessionId) return
   activeSessionId.value = sessionId
   sendError.value = null
@@ -106,6 +205,7 @@ async function openSession(sessionId: number): Promise<void> {
   } finally {
     messagesLoading.value = false
   }
+  await scrollToBottom()
 }
 
 async function reloadMessages(sessionId: number): Promise<void> {
@@ -115,6 +215,14 @@ async function reloadMessages(sessionId: number): Promise<void> {
   } catch {
     // 拉历史失败不影响刚流完的内容，保留现有渲染
   }
+}
+
+/** 只改 session 这个查询参数，其余（比如 pageId）保持原样 */
+function syncSessionQuery(sessionId: number | null): void {
+  const query = { ...route.query }
+  if (sessionId === null) delete query.session
+  else query.session = String(sessionId)
+  void router.replace({ query })
 }
 
 async function scrollToBottom(): Promise<void> {
@@ -132,6 +240,7 @@ async function startNewSession(): Promise<void> {
   clarifyText.value = null
   messages.value = []
   activeSessionId.value = null
+  syncSessionQuery(null)
   draft.value = ''
 }
 
@@ -149,6 +258,7 @@ async function send(): Promise<void> {
     if (activeSessionId.value === null) {
       const created = await createSession({ mode: 'CHAT' })
       activeSessionId.value = created.id
+      syncSessionQuery(created.id)
       messages.value = []
     }
     const sessionId = activeSessionId.value
@@ -214,235 +324,307 @@ function onKeydown(event: KeyboardEvent): void {
   void send()
 }
 
-function goWorkbench(): void {
-  void router.push('/workbench')
+function refresh(): void {
+  void loadSessions()
 }
 
 onMounted(async () => {
+  window.addEventListener('paste', onPaste)
   await loadSessions()
-  const first = sessions.value[0]
-  if (first) await openSession(first.id)
+  const fromQuery = Number(route.query.session)
+  if (Number.isFinite(fromQuery) && fromQuery > 0) await openSession(fromQuery)
+  // D-2′ 留白型首页：进来就是空的 composer + 最近会话列表，
+  // 不自动打开最近一条（否则首屏被上一轮的长答案占满，且 composer 上方的挂页提示会跟着变）
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('paste', onPaste)
+  abort?.abort()
+  abort = null
 })
 </script>
 
 <template>
   <div class="home">
     <header class="home__head">
-      <h1 class="home__title">{{ COPY.home.title }}</h1>
+      <h1 class="home__title" tabindex="-1">{{ COPY.home.title }}</h1>
       <p class="home__intro">{{ COPY.home.chatIntro }}</p>
     </header>
 
-    <div class="home__layout">
-      <section class="home__main glean-card">
-        <div ref="streamBox" v-loading="messagesLoading" class="home__stream">
-          <el-empty
-            v-if="!hasMessages && !messagesLoading && !streamText && !sending"
-            :description="COPY.home.chatEmpty"
-          />
+    <section v-if="hasMessages || sending || messagesLoading" class="home__stream-card glean-card">
+      <div ref="streamBox" v-loading="messagesLoading" class="home__stream">
+        <article
+          v-for="item in messages"
+          :key="item.id"
+          class="bubble"
+          :class="`bubble--${item.role.toLowerCase()}`"
+        >
+          <p class="bubble__who">
+            {{ item.role === 'USER' ? COPY.home.chatYou : COPY.home.chatAssistant }}
+          </p>
+          <template v-if="item.role === 'ASSISTANT'">
+            <AnswerIndexCard
+              v-if="item.status !== 'streaming'"
+              :source="item.contentMd ?? ''"
+              :section-key="item.id"
+            />
+            <MarkdownView
+              :source="item.contentMd ?? ''"
+              :streaming="item.status === 'streaming'"
+              :section-key="item.id"
+            />
+            <!-- 挂页的消息在正文下方渲染题目卡；没有 pageId 就完全不占位 -->
+            <MessagePageCard v-if="item.pageId" :page-id="item.pageId" />
+          </template>
+          <p v-else class="bubble__text">{{ item.contentMd }}</p>
+        </article>
 
-          <article
-            v-for="item in messages"
-            :key="item.id"
-            class="bubble"
-            :class="`bubble--${item.role.toLowerCase()}`"
-          >
-            <p class="bubble__who">
-              {{ item.role === 'USER' ? COPY.home.chatYou : COPY.home.chatAssistant }}
-            </p>
-            <template v-if="item.role === 'ASSISTANT'">
-              <AnswerIndexCard
-                v-if="item.status !== 'streaming'"
-                :source="item.contentMd ?? ''"
-                :section-key="item.id"
-              />
-              <MarkdownView
-                :source="item.contentMd ?? ''"
-                :streaming="item.status === 'streaming'"
-                :section-key="item.id"
-              />
-              <!-- B92：挂页的消息在正文下方渲染题目卡；没有 pageId 就完全不占位 -->
-              <MessagePageCard v-if="item.pageId" :page-id="item.pageId" />
-            </template>
-            <p v-else class="bubble__text">{{ item.contentMd }}</p>
-          </article>
+        <article v-if="sending" class="bubble bubble--assistant">
+          <p class="bubble__who">{{ COPY.home.chatAssistant }}</p>
+          <p v-if="!streamText" class="bubble__thinking">{{ COPY.home.chatThinking }}</p>
+          <MarkdownView v-else :source="streamText" streaming />
+        </article>
 
-          <article v-if="sending" class="bubble bubble--assistant">
-            <p class="bubble__who">{{ COPY.home.chatAssistant }}</p>
-            <p v-if="!streamText" class="bubble__thinking">{{ COPY.home.chatThinking }}</p>
-            <MarkdownView v-else :source="streamText" streaming />
-          </article>
+        <el-alert
+          v-if="clarifyText"
+          class="home__notice"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="COPY.home.chatClarify"
+          :description="clarifyText"
+        />
+        <el-alert
+          v-if="sendError"
+          class="home__notice"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="COPY.home.chatFailed"
+          :description="sendError"
+        />
+      </div>
+    </section>
 
-          <el-alert
-            v-if="clarifyText"
-            class="home__notice"
-            type="warning"
-            :closable="false"
-            show-icon
-            :title="COPY.home.chatClarify"
-            :description="clarifyText"
-          />
-          <el-alert
-            v-if="sendError"
-            class="home__notice"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="COPY.home.chatFailed"
-            :description="sendError"
-          />
-        </div>
+    <section
+      class="home__composer glean-card"
+      @drop="onDrop"
+      @dragover="onDragOver"
+    >
+      <!-- 待挂页：来自 ?pageId= 或刚在家里的 composer 上建好的页 -->
+      <div v-if="attachedPageId !== null" class="home__attach">
+        <el-tag type="info" effect="plain" size="small">{{ COPY.home.chatPageAttach }}</el-tag>
+        <span class="home__attach-id">#{{ attachedPageId }}</span>
+        <el-button text size="small" @click="detachPage">{{ COPY.home.chatPageDetach }}</el-button>
+      </div>
 
-        <div class="home__composer">
-          <!-- 挂页提示：从工作台带过来时只有这一条消息会挂页，发完自动摘掉 -->
-          <div v-if="attachedPageId !== null" class="home__attach">
-            <el-tag type="info" effect="plain" size="small">{{ COPY.home.chatPageAttach }}</el-tag>
-            <span class="home__attach-id">#{{ attachedPageId }}</span>
-            <el-button text size="small" @click="detachPage">{{ COPY.home.chatPageDetach }}</el-button>
-          </div>
-          <el-input
-            v-model="draft"
-            type="textarea"
-            :rows="3"
-            :maxlength="TEXT_LIMIT"
-            show-word-limit
-            :placeholder="COPY.home.chatPlaceholder"
-            :disabled="sending"
-            @keydown="onKeydown"
-          />
-          <div class="home__composer-actions">
-            <div class="home__composer-left">
-              <el-button text type="primary" @click="goWorkbench">{{ COPY.home.chatImageEntry }}</el-button>
-              <span class="home__hint">{{ COPY.home.chatImageHint }}</span>
-            </div>
-            <div class="home__composer-right">
-              <el-button v-if="sending" @click="stop">{{ COPY.home.streamStopped }}</el-button>
-              <el-button type="primary" :loading="sending" :disabled="!canSend" @click="send">
-                {{ sending ? COPY.home.chatSending : COPY.home.chatSend }}
-              </el-button>
-            </div>
-          </div>
-          <p v-if="draftTooLong" class="home__error">{{ COPY.home.textTooLong }}</p>
-        </div>
-      </section>
+      <el-input
+        v-model="draft"
+        class="home__input"
+        type="textarea"
+        :rows="3"
+        :maxlength="TEXT_LIMIT"
+        show-word-limit
+        :placeholder="COPY.home.chatPlaceholder"
+        :disabled="sending"
+        @keydown="onKeydown"
+      />
 
-      <aside class="home__side glean-card">
-        <header class="home__side-head">
-          <h2 class="home__side-title">{{ COPY.home.chatSessionsTitle }}</h2>
-          <el-button text type="primary" size="small" @click="startNewSession">
-            {{ COPY.home.chatNewSession }}
+      <div class="home__composer-actions">
+        <div class="home__composer-left">
+          <el-button class="attach-image" size="small" :disabled="!canAttach" @click="pickImage">
+            {{ COPY.home.attachImage }}
           </el-button>
-        </header>
+          <el-button class="attach-camera" size="small" :disabled="!canAttach" @click="takePhoto">
+            {{ COPY.home.attachCamera }}
+          </el-button>
+          <el-button
+            class="attach-text"
+            size="small"
+            text
+            type="primary"
+            :disabled="!canAttach"
+            @click="openTextDialog"
+          >
+            {{ COPY.home.attachText }}
+          </el-button>
+          <span v-if="upload.busy" class="home__hint">{{ COPY.home.attachUploading }}</span>
+        </div>
+        <div class="home__composer-right">
+          <el-button v-if="sending" @click="stop">{{ COPY.home.streamStopped }}</el-button>
+          <el-button type="primary" :loading="sending" :disabled="!canSend" @click="send">
+            {{ sending ? COPY.home.chatSending : COPY.home.chatSend }}
+          </el-button>
+        </div>
+      </div>
 
-        <p v-if="sessionsError" class="home__side-empty">{{ COPY.home.recentFailed }}</p>
-        <p v-else-if="!sessionsLoading && sessions.length === 0" class="home__side-empty">
-          {{ COPY.home.chatSessionsEmpty }}
-        </p>
+      <p v-if="draftTooLong" class="home__error">{{ COPY.home.textTooLong }}</p>
+      <p v-if="attachError" class="home__error">{{ attachError }}</p>
+    </section>
 
-        <ul v-else class="session-list">
-          <li v-for="item in sessions" :key="item.id">
-            <button
-              type="button"
-              class="session-list__item"
-              :class="{ 'session-list__item--active': item.id === activeSessionId }"
-              @click="openSession(item.id)"
-            >
-              <span class="session-list__title">{{ titleOf(item) }}</span>
-              <span class="session-list__meta">{{ item.messageCount }}</span>
-            </button>
-          </li>
-        </ul>
-      </aside>
-    </div>
+    <section class="home__recent">
+      <header class="home__recent-head">
+        <h2 class="home__recent-title">{{ COPY.home.chatSessionsTitle }}</h2>
+        <el-button text type="primary" size="small" @click="startNewSession">
+          {{ COPY.home.chatNewSession }}
+        </el-button>
+      </header>
+
+      <p v-if="sessionsError" class="home__recent-empty">
+        {{ COPY.home.recentFailed }}
+        <el-button text type="primary" size="small" @click="refresh">
+          {{ COPY.home.recentRetry }}
+        </el-button>
+      </p>
+      <p v-else-if="!sessionsLoading && sessions.length === 0" class="home__recent-empty">
+        {{ COPY.home.chatSessionsEmpty }}
+      </p>
+
+      <ul v-else class="session-list">
+        <li v-for="item in sessions" :key="item.id">
+          <button
+            type="button"
+            class="session-list__item"
+            :class="{ 'session-list__item--active': item.id === activeSessionId }"
+            @click="openSession(item.id)"
+          >
+            <span class="session-list__title">{{ titleOf(item) }}</span>
+            <span class="session-list__meta">{{ item.messageCount }}</span>
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <input
+      ref="fileInput"
+      class="home__file-input"
+      type="file"
+      accept="image/*"
+      @change="onFilePicked"
+    />
+    <input
+      ref="cameraInput"
+      class="home__file-input"
+      type="file"
+      accept="image/*"
+      capture="environment"
+      @change="onFilePicked"
+    />
+
+    <el-dialog v-model="textOpen" :title="COPY.home.attachTextTitle" width="560px">
+      <p class="home__dialog-hint">{{ COPY.home.attachTextHint }}</p>
+      <el-input
+        v-model="textDraft"
+        class="attach-text__input"
+        type="textarea"
+        :rows="8"
+        :maxlength="TEXT_LIMIT"
+        show-word-limit
+        :placeholder="COPY.home.attachTextPlaceholder"
+      />
+      <p class="home__dialog-counter">
+        {{ COPY.home.textCountMid }}
+      </p>
+      <p v-if="textTooLong" class="home__error">{{ COPY.home.textTooLong }}</p>
+      <p v-if="attachError" class="home__error">{{ attachError }}</p>
+      <template #footer>
+        <el-button @click="textOpen = false">{{ COPY.common.cancel }}</el-button>
+        <el-button
+          class="attach-text__submit"
+          type="primary"
+          :loading="upload.busy"
+          :disabled="!textCanSubmit"
+          @click="submitText"
+        >
+          {{ COPY.home.attachSubmit }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+/* 留白型首页（§7.1 第 5 条）：居中标题 + 居中 composer + 下方最近会话 */
 .home {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 0 40px;
+}
+
+.home__head {
+  text-align: center;
+  padding-top: 24px;
 }
 
 .home__title {
-  margin: 0;
-  font-size: 22px;
+  margin: 0 0 8px;
+  font-size: 26px;
   font-weight: 600;
 }
 
 .home__intro {
-  margin: 6px 0 0;
-  color: var(--el-text-color-secondary);
+  margin: 0;
+  color: var(--glean-text-secondary);
   font-size: 13px;
 }
 
-.home__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  gap: 16px;
-  align-items: start;
-}
-
-.home__main {
-  display: flex;
-  flex-direction: column;
-  min-height: 520px;
-  padding: 0;
+.home__stream-card,
+.home__composer {
+  padding: 12px 16px;
 }
 
 .home__stream {
-  flex: 1;
-  min-height: 320px;
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: 52vh;
+  overflow-y: auto;
 }
 
 .bubble {
-  border-radius: 10px;
-  padding: 10px 12px;
-  max-width: 88%;
-}
-
-.bubble--user {
-  align-self: flex-end;
-  background: var(--el-color-primary-light-9);
-}
-
-.bubble--assistant {
-  align-self: flex-start;
-  background: var(--el-fill-color-light);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .bubble__who {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--glean-text-muted);
 }
 
-.bubble__text {
+.bubble--user {
+  align-items: flex-end;
+}
+
+.bubble--user .bubble__text {
   margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--glean-radius-sm);
+  background: var(--glean-accent-soft, #eef2ff);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.bubble__thinking {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+.bubble--assistant {
+  align-items: stretch;
 }
 
-.home__notice {
-  margin: 4px 0;
+.bubble__thinking {
+  margin: 0;
+  color: var(--glean-text-muted);
+  font-size: 13px;
 }
 
 .home__attach {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .home__attach-id {
@@ -451,31 +633,31 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 
-.home__composer {
-  border-top: 1px solid var(--el-border-color-lighter);
-  padding: 12px 16px 14px;
-}
-
 .home__composer-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   margin-top: 8px;
-  flex-wrap: wrap;
 }
 
-.home__composer-left,
+.home__composer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .home__composer-right {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 
 .home__hint {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--glean-text-muted);
 }
 
 .home__error {
@@ -484,28 +666,33 @@ onMounted(async () => {
   color: var(--el-color-danger);
 }
 
-.home__side {
-  padding: 14px;
+.home__notice {
+  margin-top: 4px;
 }
 
-.home__side-head {
+.home__recent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.home__recent-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
 }
 
-.home__side-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.home__side-empty {
+.home__recent-title {
   margin: 0;
   font-size: 13px;
-  color: var(--el-text-color-secondary);
+  font-weight: 600;
+  color: var(--glean-text-secondary);
+}
+
+.home__recent-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--glean-text-muted);
 }
 
 .session-list {
@@ -518,49 +705,77 @@ onMounted(async () => {
 }
 
 .session-list__item {
-  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  width: 100%;
   padding: 8px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--glean-radius-sm);
+  background: var(--glean-surface);
+  color: var(--glean-text);
   font-size: 13px;
-  color: var(--el-text-color-primary);
+  text-align: left;
+  cursor: pointer;
 }
 
 .session-list__item:hover {
-  background: var(--el-fill-color-light);
+  border-color: var(--glean-border);
 }
 
 .session-list__item--active {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  border-color: var(--glean-accent);
+  background: var(--glean-accent-soft, #eef2ff);
 }
 
 .session-list__title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .session-list__meta {
-  flex: 0 0 auto;
-  color: var(--el-text-color-secondary);
+  color: var(--glean-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
+.home__file-input {
+  display: none;
+}
+
+.home__dialog-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--glean-text-muted);
+}
+
+.home__dialog-counter {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--glean-text-muted);
+  text-align: right;
+}
+
 @media (max-width: 1023px) {
-  .home__layout {
-    grid-template-columns: minmax(0, 1fr);
+  .home {
+    max-width: none;
+    padding: 16px 0 24px;
   }
 
-  .home__side {
-    order: -1;
+  .home__title {
+    font-size: 22px;
+  }
+
+  .home__composer-actions {
+    flex-wrap: wrap;
+  }
+
+  .home__composer-right {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 </style>

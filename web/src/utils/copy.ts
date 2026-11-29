@@ -7,6 +7,7 @@ export const COPY = {
   appName: 'Glean',
 
   nav: {
+    chat: '对话',
     workbench: '工作台',
     pending: '待定区',
     library: '个人库',
@@ -78,6 +79,16 @@ export const COPY = {
     chatAssistant: '解答',
     chatThinking: '正在检索与解答',
     chatImageEntry: '传图拆题',
+    attachImage: '选择图片',
+    attachCamera: '手机拍照',
+    attachText: '贴题',
+    attachUploading: '正在拆题…',
+    attachReady: '拆好了，发一条消息就会挂上这一页',
+    attachFailed: '这页没拆成功',
+    attachTextTitle: '贴一段题目文字',
+    attachTextHint: '纯文本建页：没有图也能拆题。上限 4000 字。',
+    attachTextPlaceholder: '把题目文字贴在这里，可以一次贴多道',
+    attachSubmit: '开始拆题',
     chatImageHint: '图片仍走工作台：拆完逐题解，结果在那里看。',
     chatPageTitle: '这一页的题',
     chatPageEmpty: '这一页没有可显示的题。',
@@ -390,6 +401,7 @@ export const COPY = {
     colMastery: '掌握度',
     colTime: '更新时间',
     /** 掌握度是知识点维度的数据，列表里按 knowledgePointIds 映射；映射不到时用这句说明「—」 */
+    openKp: '查看该知识点',
     masteryUnavailable: '该题尚未关联知识点，暂无掌握度',
   },
   review: {

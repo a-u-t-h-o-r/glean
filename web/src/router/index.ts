@@ -39,12 +39,8 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/HomeView.vue'),
         meta: { needsProfile: true, title: COPY.titles.home },
       },
-      {
-        path: 'workbench',
-        name: 'workbench',
-        component: () => import('@/views/WorkbenchView.vue'),
-        meta: { needsProfile: true, title: COPY.titles.workbench },
-      },
+      // 工作台已并入首页对话（033 D-2′）：保留路径只为旧书签不 404
+      { path: 'workbench', redirect: '/' },
       {
         path: 'questions/:questionId',
         name: 'solve',
@@ -199,7 +195,7 @@ router.beforeEach(async (to) => {
   // 管理台（B76）：能力探测一次；非管理员打回主站，不弹红错（403 是预期分支）
   if (to.matched.some((record) => record.meta.requiresAdmin)) {
     const capability = await validateAdminAccess()
-    if (capability !== 'admin') return { path: '/workbench' }
+    if (capability !== 'admin') return { path: '/' }
   }
   return true
 })

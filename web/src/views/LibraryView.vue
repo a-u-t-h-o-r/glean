@@ -3,35 +3,25 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MarkdownView from '@/components/MarkdownView.vue'
 import SedimentListPanel from '@/components/SedimentListPanel.vue'
-import { getLibraryTree } from '@/api/library'
 import { loadLibraryTreeIndex } from '@/composables/useLibraryTree'
 import { getPublicKnowledgePoint, listPublicKnowledgePoints } from '@/api/public'
 import { ApiError } from '@/api/request'
 import { useAdminStore } from '@/stores/admin'
-import { BREAKPOINTS, useMediaQuery } from '@/composables/useBreakpoint'
 import { COPY } from '@/utils/copy'
 import { useSubjects } from '@/composables/useSubjects'
 import type {
-  LibraryNode,
-  LibraryTree,
   PublicKnowledgePointDetail,
   PublicKnowledgePointSummary,
 } from '@/api/types'
 
-const tree = ref<LibraryTree | null>(null)
-const loading = ref(false)
-const error = ref<ApiError | null>(null)
+const refreshing = ref(false)
 const { options: subjectOptions, load: loadSubjects, defaultSubject } = useSubjects()
 const subject = ref<string>(defaultSubject.value)
 
-/* ===== B67–B70：视图切换 + 筛选条（全部写进 query，刷新/后退不炸） ===== */
+/* ===== D-1：只有沉淀列表 + 筛选条（全部写进 query，刷新/后退不炸）===== */
 const route = useRoute()
 const router = useRouter()
 
-type LibraryViewName = 'tree' | 'sediments'
-
-const rawView = route.query.view
-const view = ref<LibraryViewName>(rawView === 'sediments' ? 'sediments' : 'tree')
 const statusFilter = ref<string>(typeof route.query.status === 'string' ? route.query.status : '')
 const kpFilter = ref<number | null>(
   typeof route.query.kp === 'string' && Number.isFinite(Number(route.query.kp)) ? Number(route.query.kp) : null,
@@ -39,8 +29,6 @@ const kpFilter = ref<number | null>(
 /** 知识点 id → 名称：整棵树（不限学科）扁平化，沉淀列表要用它把 id 翻成名字 */
 const kpNames = ref<Record<number, string>>({})
 const kpOptions = ref<{ id: number; name: string }[]>([])
-/** 窄屏（<1024）把知识点树折起来，别让一棵大树占满首屏 */
-const isNarrow = useMediaQuery(BREAKPOINTS.drawer)
 
 const statusOptions = computed(() => [
   { value: '', label: COPY.library.allSubject },
@@ -52,20 +40,10 @@ const statusOptions = computed(() => [
 /** 把当前视图与筛选写回 URL（replace，不新增历史条目——与 /me 页签同一取舍） */
 function syncQuery(): void {
   const query: Record<string, string> = {}
-  if (view.value === 'sediments') {
-    query.view = 'sediments'
-    if (subject.value) query.subject = subject.value
-    if (statusFilter.value) query.status = statusFilter.value
-    if (kpFilter.value !== null) query.kp = String(kpFilter.value)
-  }
+  if (subject.value) query.subject = subject.value
+  if (statusFilter.value) query.status = statusFilter.value
+  if (kpFilter.value !== null) query.kp = String(kpFilter.value)
   void router.replace({ query })
-}
-
-function setView(next: LibraryViewName): void {
-  if (view.value === next) return
-  view.value = next
-  syncQuery()
-  if (next === 'tree' && !tree.value) void load()
 }
 
 function onStatusChange(next: string): void {
@@ -84,11 +62,16 @@ function resetFilters(): void {
   syncQuery()
 }
 
-/** 窄屏的「跳到知识点」筛选器：选中即进详情页 */
-function openKnowledgePoint(value: string | number): void {
-  const id = Number(value)
-  if (!Number.isFinite(id)) return
-  void router.push(`/library/${id}`)
+/** 沉淀列表自己暴露 reload()；刷新按钮同时重取一次知识点索引（名称/掌握度映射） */
+const panel = ref<{ reload: () => Promise<void> } | null>(null)
+
+async function refreshLibrary(): Promise<void> {
+  refreshing.value = true
+  try {
+    await Promise.all([panel.value?.reload(), loadAllKnowledgePoints()])
+  } finally {
+    refreshing.value = false
+  }
 }
 
 /**
@@ -110,10 +93,6 @@ const publicError = ref<ApiError | null>(null)
 const publicDetailOpen = ref(false)
 const publicDetail = ref<PublicKnowledgePointDetail | null>(null)
 
-const nodes = computed<LibraryNode[]>(() => tree.value?.nodes ?? [])
-const unmountedCount = computed(() => tree.value?.unmountedCount ?? 0)
-const hasNodes = computed(() => nodes.value.length > 0)
-
 /**
  * B71：公共库页签与 `/api/public/**` 都只对管理员开放（后端 A108 已把该族收紧为 ADMIN）。
  * A113（`me.role`）未落前用 stores/admin.ts 的能力探测；登录页通常已探测过，这里只在 unknown 时补一次。
@@ -121,37 +100,12 @@ const hasNodes = computed(() => nodes.value.length > 0)
 const admin = useAdminStore()
 const isAdmin = computed(() => admin.isAdmin)
 
-const padded = (children: LibraryNode[], level: number): LibraryNode[] =>
-  children.map((child) => ({ ...child, children: padded(child.children ?? [], level + 1) }))
-
-function treeProps(): { children: string; label: string } {
-  return { children: 'children', label: 'name' }
-}
-
-/** sedimentCount=0 的节点仍然可见（公共骨架影子），标「陌生」 */
-function isStrange(node: LibraryNode): boolean {
-  return node.sedimentCount === 0
-}
-
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = null
-  try {
-    const data = await getLibraryTree(subject.value)
-    tree.value = { ...data, nodes: padded(data.nodes, 0) }
-  } catch (cause) {
-    error.value = cause instanceof ApiError ? cause : null
-  } finally {
-    loading.value = false
-  }
-}
 
 function switchSubject(next: string): void {
   if (subject.value === next) return
   subject.value = next
-  // 沉淀视图的学科筛选也走这里：只同步 URL，列表由 SedimentListPanel 的 watch 自己重拉
-  if (view.value === 'sediments') syncQuery()
-  else void load()
+  // 学科变化只同步 URL；列表由 SedimentListPanel 的 watch(props.subject) 自己重拉
+  syncQuery()
 }
 
 /**
@@ -212,9 +166,6 @@ onMounted(async () => {
   const querySubject = typeof route.query.subject === 'string' ? route.query.subject : ''
   const nextDefault = querySubject || defaultSubject.value
   if (nextDefault !== subject.value) subject.value = nextDefault
-  // 只有「知识点」视图渲染整棵树；沉淀视图靠 useLibraryTree 的缓存取一次，
-  // 两条路径都拉会变成 2 次 GET /api/library/tree（B96 判据 1）
-  if (view.value === 'tree') void load()
   // B71：登录页通常已探测过能力；只有在 unknown（例如直接刷新 /library）时补一次，
   // 拿到 denied 后不再重试，因此这条路径不会产生 403 请求。
   if (admin.capability === 'unknown') await admin.ensure()
@@ -244,19 +195,12 @@ watch(tab, (next) => {
             {{ item.label }}
           </el-radio-button>
         </el-radio-group>
-        <el-button size="small" :loading="loading" @click="load">{{ COPY.library.refresh }}</el-button>
+        <el-button size="small" :loading="refreshing" @click="refreshLibrary">{{ COPY.library.refresh }}</el-button>
       </div>
     </header>
     <el-tabs v-model="tab" class="library-tabs">
       <el-tab-pane :label="COPY.titles.library" name="mine">
-        <div class="library-view">
-          <el-radio-group class="library-view__switch" :model-value="view" size="small" @change="setView($event as LibraryViewName)">
-            <el-radio-button value="tree">{{ COPY.library.viewTree }}</el-radio-button>
-            <el-radio-button value="sediments">{{ COPY.library.viewSediments }}</el-radio-button>
-          </el-radio-group>
-        </div>
-
-        <div v-if="view === 'sediments'" class="library-filters">
+        <div class="library-filters">
           <el-select
             class="library-filters__select library-filter-status"
             :model-value="statusFilter"
@@ -277,72 +221,22 @@ watch(tab, (next) => {
             <el-option :label="COPY.library.allSubject" :value="''" />
             <el-option v-for="item in kpOptions" :key="item.id" :label="item.name" :value="String(item.id)" />
           </el-select>
+          <router-link v-if="kpFilter !== null" class="library-kp-link" :to="`/library/${kpFilter}`">
+            {{ COPY.library.openKp }}
+          </router-link>
           <el-button link size="small" @click="resetFilters">{{ COPY.library.filterReset }}</el-button>
         </div>
 
-        <template v-if="view === 'tree'">
-          <p class="library-intro">{{ COPY.library.intro }}</p>
-          <p v-if="unmountedCount > 0" class="library-unmounted">
-            {{ COPY.library.unmountedPrefix }} {{ unmountedCount }} {{ COPY.library.unmountedSuffix }}
-          </p>
-
-          <el-alert v-if="error" type="error" :closable="false" show-icon :title="COPY.library.loadFailed">
-            <p class="library-error">{{ error.message }} <code>{{ error.code }}</code></p>
-          </el-alert>
-
-          <!-- B70：窄屏不铺一棵大树，降级成一个「跳到知识点」的折叠筛选器 -->
-          <div v-if="isNarrow" class="library-body library-body--narrow">
-            <el-select
-              class="library-narrow-kp"
-              :model-value="kpFilter ?? ''"
-              size="small"
-              :placeholder="COPY.library.filterKp"
-              filterable
-              @change="openKnowledgePoint($event)"
-            >
-              <el-option v-for="item in kpOptions" :key="item.id" :label="item.name" :value="String(item.id)" />
-            </el-select>
-            <p class="library-empty-hint">{{ COPY.library.narrowTreeHint }}</p>
-          </div>
-
-          <div v-else v-loading="loading" class="library-body">
-            <el-empty v-if="!loading && !hasNodes && !error" :description="COPY.library.empty">
-              <p class="library-empty-hint">{{ COPY.library.emptyHint }}</p>
-            </el-empty>
-
-            <el-tree
-              v-else
-              :data="nodes"
-              :props="treeProps()"
-              node-key="knowledgePointId"
-              :default-expand-all="true"
-              :expand-on-click-node="false"
-              class="library-tree"
-            >
-              <template #default="{ data }">
-                <router-link :to="`/library/${data.knowledgePointId}`" class="library-node">
-                  <span class="library-node__name">{{ data.name }}</span>
-                  <el-tag v-if="isStrange(data)" size="small" type="info">{{ COPY.library.strange }}</el-tag>
-                  <el-tag v-else size="small" type="success">
-                    {{ data.sedimentCount }} {{ COPY.library.sedimentSuffix }}
-                  </el-tag>
-                </router-link>
-              </template>
-            </el-tree>
-          </div>
-        </template>
-
-        <template v-else>
-          <p class="library-intro">{{ COPY.library.sedimentsIntro }}</p>
-          <SedimentListPanel
-            :subject="subject"
-            :status="statusFilter"
-            :knowledge-point-id="kpFilter ?? undefined"
-            :knowledge-point-names="kpNames"
-          />
-        </template>
+        <p class="library-intro">{{ COPY.library.sedimentsIntro }}</p>
+        <SedimentListPanel
+          ref="panel"
+          :subject="subject"
+          :status="statusFilter"
+          :knowledge-point-id="kpFilter ?? undefined"
+          :knowledge-point-names="kpNames"
+        />
       </el-tab-pane>
-      <el-tab-pane v-if="isAdmin" :label="COPY.library.publicTab" name="public">
+      <el-tab-pane v-if="isAdmin" lazy :label="COPY.library.publicTab" name="public">
         <p class="library-intro">{{ COPY.library.publicIntro }}</p>
 
         <el-alert
@@ -461,17 +355,6 @@ watch(tab, (next) => {
   color: var(--glean-accent);
 }
 
-.library-view {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 2px 0 8px;
-}
-
-.library-view__switch :deep(.el-radio-button__inner) {
-  padding: 5px 12px;
-}
-
 .library-filters {
   display: flex;
   align-items: center;
@@ -480,19 +363,19 @@ watch(tab, (next) => {
   margin-bottom: 8px;
 }
 
+.library-kp-link {
+  font-size: 12px;
+  color: var(--glean-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.library-kp-link:hover {
+  text-decoration: underline;
+}
+
 .library-filters__select {
   width: 180px;
-}
-
-.library-body--narrow {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.library-narrow-kp {
-  width: 100%;
-  max-width: 320px;
 }
 
 .library-tabs {

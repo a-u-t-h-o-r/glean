@@ -87,7 +87,9 @@ public class SedimentService {
             w.eq(Sediment::getStatus, status);
         }
         if (knowledgePointId != null) {
-            w.apply("knowledge_point_ids @> ?::jsonb", "[" + knowledgePointId + "]");
+            // MP 的 apply 只认 {0} 占位（对照 AuthService.findByUsername），裸 ? 会原样进 SQL 并抛
+            // "sql not contains: {0}" → 500；jsonb 包含判断还需显式 ::jsonb 转型
+            w.apply("knowledge_point_ids @> {0}::jsonb", "[" + knowledgePointId + "]");
         }
         if (q != null && !q.isBlank()) {
             w.and(x -> x.like(Sediment::getStemMd, q).or().like(Sediment::getMethodMd, q)

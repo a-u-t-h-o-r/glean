@@ -54,7 +54,7 @@ async function submit(): Promise<void> {
     // 双入口分流（B76）：管理员直接进管理台；显式 redirect 优先
     const explicit = typeof route.query.redirect === 'string' ? route.query.redirect : null
     const capability = await admin.ensure()
-    const redirect = explicit ?? (capability === 'admin' ? '/admin/dashboard' : '/workbench')
+    const redirect = explicit ?? (capability === 'admin' ? '/admin/dashboard' : '/')
     await router.replace(redirect)
   } catch (error) {
     const message = error instanceof ApiError ? error.message : COPY.common.retry

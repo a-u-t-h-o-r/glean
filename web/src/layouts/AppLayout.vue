@@ -5,7 +5,6 @@ import { ElDrawer } from 'element-plus'
 import { Expand } from '@element-plus/icons-vue'
 import AppSidebar from '@/layouts/AppSidebar.vue'
 import { BREAKPOINTS, useMediaQuery } from '@/composables/useBreakpoint'
-import { storage } from '@/utils/storage'
 import { COPY } from '@/utils/copy'
 
 const route = useRoute()
@@ -13,19 +12,9 @@ const isDrawer = useMediaQuery(BREAKPOINTS.drawer)
 const isMedium = useMediaQuery(BREAKPOINTS.medium)
 
 const drawerOpen = ref(false)
-const userCollapsed = ref(storage.getSidebarCollapsed())
 
-/** 1024–1439 强制折叠为 64px 图标条（§14），≥1440 由用户开关决定 */
-const collapsed = computed(() => (isMedium.value ? true : userCollapsed.value))
-
-function toggleSidebar(): void {
-  userCollapsed.value = !userCollapsed.value
-  storage.setSidebarCollapsed(userCollapsed.value)
-}
-
-function closeDrawer(): void {
-  drawerOpen.value = false
-}
+/** 1024–1439 折叠为 64px 图标条（§14）；≥1440 恒展开——用户开关随「收起侧栏」按钮一并删除（033 D-3） */
+const collapsed = computed(() => isMedium.value)
 
 /** 路由切换后焦点落到 h1（§14 ②） */
 watch(
@@ -42,7 +31,7 @@ watch(
 <template>
   <div class="app-shell" :class="{ 'is-collapsed': collapsed && !isDrawer }">
     <aside v-if="!isDrawer" class="app-sidebar">
-      <AppSidebar :collapsed="collapsed" @toggle="toggleSidebar" />
+      <AppSidebar :collapsed="collapsed" />
     </aside>
 
     <ElDrawer
@@ -53,7 +42,7 @@ watch(
       :with-header="false"
       modal-class="app-drawer"
     >
-      <AppSidebar :collapsed="false" @toggle="closeDrawer" />
+      <AppSidebar :collapsed="false" />
     </ElDrawer>
 
     <div class="app-main-col">
@@ -75,23 +64,18 @@ watch(
         <RouterView />
       </main>
     </div>
-
-    <aside class="app-rail">
-      <p class="app-rail__title">{{ COPY.shell.railTitle }}</p>
-      <div id="glean-rail" class="app-rail__body" />
-    </aside>
   </div>
 </template>
 
 <style scoped>
 .app-shell {
   display: grid;
-  grid-template-columns: var(--glean-sidebar-w) minmax(0, 1fr) var(--glean-rail-w);
+  grid-template-columns: var(--glean-sidebar-w) minmax(0, 1fr);
   min-height: 100vh;
 }
 
 .app-shell.is-collapsed {
-  grid-template-columns: var(--glean-sidebar-collapsed-w) minmax(0, 1fr) var(--glean-rail-w);
+  grid-template-columns: var(--glean-sidebar-collapsed-w) minmax(0, 1fr);
 }
 
 .app-sidebar {
@@ -150,34 +134,11 @@ watch(
   padding: var(--glean-page-pad);
 }
 
-.app-rail {
-  position: sticky;
-  top: 0;
-  height: 100vh;
-  padding: 16px;
-  overflow-y: auto;
-  border-left: 1px solid var(--glean-border);
-  background: var(--glean-surface);
-}
-
-.app-rail__title {
-  margin: 0 0 12px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--glean-text-muted);
-}
-
-/* 1024–1439：两栏，右侧上下文栏收起（§14） */
+/* 1024–1439：侧栏收成图标条（§14） */
 @media (max-width: 1439px) {
   .app-shell,
   .app-shell.is-collapsed {
     grid-template-columns: var(--glean-sidebar-collapsed-w) minmax(0, 1fr);
-  }
-
-  .app-rail {
-    display: none;
   }
 }
 

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { onMounted, type Component } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Expand, Fold, Grid, Reading, Refresh, User, Warning } from '@element-plus/icons-vue'
+import { ChatDotRound, Reading, Refresh, User, Warning } from '@element-plus/icons-vue'
 import { COPY } from '@/utils/copy'
 import { useLibraryStore } from '@/stores/library'
 
 withDefaults(defineProps<{ collapsed: boolean }>(), { collapsed: false })
-const emit = defineEmits<{ (e: 'toggle'): void }>()
 
 // 待定区角标：只取条数（GET /api/sediments/pending 的 total），取不到就保留旧值
 const library = useLibraryStore()
@@ -27,7 +26,7 @@ interface NavItem {
  * 这里删掉条目后仍有 `/cards/new`、`/cards/:cardId` 两个深链路由，所以 `COPY.nav.cards` 保留。
  */
 const items: NavItem[] = [
-  { name: 'workbench', path: '/workbench', label: COPY.nav.workbench, icon: Grid },
+  { name: 'chat', path: '/', label: COPY.nav.chat, icon: ChatDotRound },
   { name: 'pending', path: '/pending', label: COPY.nav.pending, icon: Warning },
   { name: 'library', path: '/library', label: COPY.nav.library, icon: Reading },
   { name: 'review', path: '/review', label: COPY.nav.review, icon: Refresh },
@@ -64,17 +63,6 @@ const items: NavItem[] = [
         </span>
       </RouterLink>
     </nav>
-
-    <button
-      type="button"
-      class="sidebar__toggle"
-      :aria-label="collapsed ? COPY.shell.expandSidebar : COPY.shell.collapseSidebar"
-      :title="collapsed ? COPY.shell.expandSidebar : COPY.shell.collapseSidebar"
-      @click="emit('toggle')"
-    >
-      <el-icon><component :is="collapsed ? Expand : Fold" /></el-icon>
-      <span v-if="!collapsed">{{ COPY.shell.collapseSidebar }}</span>
-    </button>
   </div>
 </template>
 
@@ -173,25 +161,5 @@ const items: NavItem[] = [
   padding: 0 4px;
   font-size: 11px;
   line-height: 16px;
-}
-
-.sidebar__toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: center;
-  margin-top: auto;
-  padding: 8px;
-  border: 1px solid var(--glean-border);
-  border-radius: var(--glean-radius-sm);
-  background: var(--glean-surface);
-  color: var(--glean-text-secondary);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.sidebar__toggle:hover {
-  color: var(--glean-text);
-  border-color: var(--glean-border-strong);
 }
 </style>
