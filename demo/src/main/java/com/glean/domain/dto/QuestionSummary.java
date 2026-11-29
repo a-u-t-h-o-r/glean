@@ -18,5 +18,7 @@ public record QuestionSummary(
         JsonNode stemBlocks,
         BigDecimal splitConfidence,
         JsonNode splitBbox,
-        String solveState) {
+        String solveState,
+        /** A134（契约 v1.37 §5.2）：done 时的答案首句（≤200 字），其余状态为 null；前端不得为看答案逐题拉详情。 */
+        String shortAnswer) {
 }

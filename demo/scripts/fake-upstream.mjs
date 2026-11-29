@@ -117,6 +117,14 @@ const SOLVE_ANSWER = [
 const SOLVE_ANSWER_OPTION_DOUBLE = SOLVE_ANSWER
   + '\n\n## 最终答案\n\n正确的是 **(B)、(D)**。';
 
+// A131：FAKE_CLARIFY=1 时，带题面的追问提示词（followup.md 路径）回澄清 JSON，
+// 用来证明「旧路径会被反问、chat.md 路径不会」；CHAT 提示词不含【追问原文】，永不走这条分支。
+const CLARIFY_JSON = JSON.stringify({
+  clarify: true,
+  question: '你问的是第几步？',
+  options: ['第一步构造辅助函数', '第二步应用罗尔定理', '最后一步取极限'],
+});
+
 function questions(mode) {
   if (mode === 'empty') {
     return { json: { subject: 'MATH', detectNote: '未识别到题目', questions: [] } };
@@ -247,7 +255,11 @@ async function handleChat(req, res) {
   } else {
     // A62：FAKE_SOLVE_ESCAPE=1 让 P2 正文声称「条件不足」，触发复核链路
     // A68：FAKE_OPTION_DOUBLE=1 让最终答案给出两个选项字母，造 answerUniqueness=fail
-    if (process.env.FAKE_SOLVE_ESCAPE === '1') {
+    // A131：FAKE_CLARIFY=1 让「带题面的追问提示词」（含【追问原文】）回 clarify JSON，
+    //       而 CHAT 提示词（含【学习者原话】）始终正常作答 —— 用来证明 CHAT 不再被反问。
+    if (process.env.FAKE_CLARIFY === '1' && text.includes('【追问原文】')) {
+      content = CLARIFY_JSON;
+    } else if (process.env.FAKE_SOLVE_ESCAPE === '1') {
       content = SOLVE_ANSWER_ESCAPE;
     } else if (process.env.FAKE_OPTION_DOUBLE === '1') {
       content = SOLVE_ANSWER_OPTION_DOUBLE;

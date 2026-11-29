@@ -38,6 +38,20 @@ public class FollowupService {
 
     private static final Logger log = LoggerFactory.getLogger(FollowupService.class);
 
+    /** A133：追问正文上限（契约 v1.37 §5.3，超过即 9001）。 */
+    private static final int MAX_CONTENT_CHARS = 4000;
+
+    /**
+     * A133：带 pageId 的空内容请求，落库 content_md 仍是空串（契约要求），
+     * 但送给模型的提示不能是空串，否则模型只能反问；这里给一句等价的自然语言。
+     */
+    private static String promptContentFor(String content, Long pageId) {
+        if (content != null && !content.isBlank()) {
+            return content;
+        }
+        return pageId == null ? "（空）" : "我上传了一页题目（pageId=" + pageId + "），请简短确认已收到并说明可以直接开始解答。";
+    }
+
     private final SessionService sessionService;
     private final SolvePersistence persistence;
     private final FollowupOrchestrator orchestrator;
@@ -66,9 +80,17 @@ public class FollowupService {
     }
 
     public SseEmitter followup(Long userId, Long sessionId, String content, JsonNode anchors, Long pageId) {
-        if (content == null || content.isBlank()) {
+        // A133（契约 v1.37 §5.3）：pageId 非空时 content 可为空串（语义「直接解答这一页」）；
+        // 两者都空才报 9001，且 details.fields.content 必填。
+        boolean blankContent = content == null || content.isBlank();
+        if (blankContent && pageId == null) {
             throw new GleanException(ErrorCode.VALIDATION_FAILED,
                     Map.of("fields", Map.of("content", "追问内容不能为空")));
+        }
+        if (content != null && content.length() > MAX_CONTENT_CHARS) {
+            throw new GleanException(ErrorCode.VALIDATION_FAILED,
+                    Map.of("fields", Map.of("content", "追问内容不能超过 " + MAX_CONTENT_CHARS + " 字（当前 "
+                            + content.length() + " 字）")));
         }
         Long resolvedPageId = validatePage(userId, pageId);
         Session session = sessionService.loadOwned(userId, sessionId);
@@ -99,7 +121,8 @@ public class FollowupService {
         try {
             String model = props.getAi().getDeepseek().getModel();
             String anchorsJson = anchors == null ? null : objectMapper.writeValueAsString(anchors);
-            message = persistence.beginFollowup(session, content, anchorsJson, model, pageId);
+            // A133：content_md 是 NOT NULL DEFAULT ''，空内容按空串落库（不写 null）
+            message = persistence.beginFollowup(session, content == null ? "" : content, anchorsJson, model, pageId);
             String intent = session.getQuestionId() == null ? "CHAT" : "FOLLOWUP";
             send(emitter, "meta", mapOf(
                     "sessionId", session.getId(),
@@ -117,9 +140,12 @@ public class FollowupService {
                 }
             }
             String solutionMd = latestSolution(session.getId());
+            // A131：无题面的会话走 chat 分支（chat.md + 永不 clarify）；有题面仍走 P3 追问
+            boolean chatMode = session.getQuestionId() == null;
 
-            FollowupOrchestrator.FollowupOutcome outcome = orchestrator.stream(questionMd, solutionMd, content,
-                    anchors, userId, session.getId(), message.getId(), delta -> {
+            FollowupOrchestrator.FollowupOutcome outcome = orchestrator.stream(questionMd, solutionMd,
+                    promptContentFor(content, pageId), anchors, userId, session.getId(), message.getId(), chatMode,
+                    delta -> {
                         try {
                             send(emitter, "delta", mapOf("text", delta));
                         } catch (Exception ignored) {

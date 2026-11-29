@@ -44,4 +44,29 @@ class SplitQualityTest {
         assertThat(SplitQuality.hasOptionGap("")).isFalse();
         assertThat(SplitQuality.hasOptionGap(null)).isFalse();
     }
+
+    /** A132：实测踩到过 y=1.08,h=0.22（y+h=1.30），落库前必须夹到 y+h ≤ 1。 */
+    @Test
+    void bboxOverflowIsClampedToUnitSquare() {
+        double[] clamped = SplitQuality.clampBbox(0.03d, 1.08d, 0.92d, 0.22d);
+        assertThat(clamped[1] + clamped[3]).isLessThanOrEqualTo(1.0d);
+        assertThat(clamped[0] + clamped[2]).isLessThanOrEqualTo(1.0d);
+        assertThat(clamped[1]).isEqualTo(1.0d);
+        assertThat(clamped[3]).isEqualTo(0.0d);
+        assertThat(SplitQuality.bboxChanged(0.03d, 1.08d, 0.92d, 0.22d, clamped)).isTrue();
+    }
+
+    @Test
+    void bboxWithinRangeIsUntouched() {
+        double[] clamped = SplitQuality.clampBbox(0.03d, 0.08d, 0.92d, 0.2d);
+        assertThat(clamped).containsExactly(0.03d, 0.08d, 0.92d, 0.2d);
+        assertThat(SplitQuality.bboxChanged(0.03d, 0.08d, 0.92d, 0.2d, clamped)).isFalse();
+    }
+
+    @Test
+    void bboxWidthIsCappedByRemainingSpace() {
+        double[] clamped = SplitQuality.clampBbox(0.6d, 0.5d, 0.8d, 0.2d);
+        assertThat(clamped[0] + clamped[2]).isLessThanOrEqualTo(1.0d);
+        assertThat(clamped[2]).isEqualTo(0.4d);
+    }
 }

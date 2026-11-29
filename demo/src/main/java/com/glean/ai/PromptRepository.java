@@ -19,6 +19,7 @@ public class PromptRepository {
     private final String sedimentPrompt;
     private final String followupPrompt;
     private final String solvabilityPrompt;
+    private final String chatPrompt;
 
     public PromptRepository() {
         this.splitPrompt = load("prompts/split.md");
@@ -26,6 +27,7 @@ public class PromptRepository {
         this.sedimentPrompt = load("prompts/sediment.md");
         this.followupPrompt = load("prompts/followup.md");
         this.solvabilityPrompt = load("prompts/solvability.md");
+        this.chatPrompt = load("prompts/chat.md");
     }
 
     public String splitPrompt() {
@@ -47,6 +49,11 @@ public class PromptRepository {
     /** A56：可解性定向复核（prompts/solvability.md）。 */
     public String solvabilityPrompt() {
         return solvabilityPrompt;
+    }
+
+    /** A131：无题面的通用对话（prompts/chat.md），永不走 clarify 分支。 */
+    public String chatPrompt() {
+        return chatPrompt;
     }
 
     private String load(String path) {

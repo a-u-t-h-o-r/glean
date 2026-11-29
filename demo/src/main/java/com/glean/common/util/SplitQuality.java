@@ -30,6 +30,29 @@ public final class SplitQuality {
     }
 
     /**
+     * A132（todos-035）：bbox 是原图上的相对比例，模型偶尔给出越界值（实测 {@code y=1.08,h=0.22}）。
+     * 落库前 clamp：x/y 截到 [0,1]，w ≤ 1-x、h ≤ 1-y，保证 {@code x+w ≤ 1} 且 {@code y+h ≤ 1}。
+     *
+     * @return 长度 4 的数组 {x, y, w, h}
+     */
+    public static double[] clampBbox(double x, double y, double w, double h) {
+        double cx = clamp01(x);
+        double cy = clamp01(y);
+        double cw = Math.min(clamp01(w), 1.0d - cx);
+        double ch = Math.min(clamp01(h), 1.0d - cy);
+        return new double[] {cx, cy, cw, ch};
+    }
+
+    /** 是否与入参不同（用于「越界才打 WARN」的判定）。 */
+    public static boolean bboxChanged(double x, double y, double w, double h, double[] clamped) {
+        return x != clamped[0] || y != clamped[1] || w != clamped[2] || h != clamped[3];
+    }
+
+    private static double clamp01(double value) {
+        return Math.max(0.0d, Math.min(1.0d, value));
+    }
+
+    /**
      * 选项字母是否「从 A 起连续」（A,B,C…）。
      * 只有 1 个字母或压根没有字母时不算缺陷（填空/解答题本来就没有选项）。
      */

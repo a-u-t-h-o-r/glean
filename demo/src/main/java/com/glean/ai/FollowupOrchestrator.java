@@ -55,7 +55,16 @@ public class FollowupOrchestrator {
 
     public FollowupOutcome stream(String questionMd, String solutionMd, String content, JsonNode anchors, Long userId,
             Long sessionId, Long messageId, DeltaSink sink) {
-        String prompt = buildPrompt(questionMd, solutionMd, content, anchors);
+        return stream(questionMd, solutionMd, content, anchors, userId, sessionId, messageId, false, sink);
+    }
+
+    /**
+     * A131：{@code chatMode=true} 走 prompts/chat.md（无题面的通用对话），
+     * 并且**永不解析 clarify** —— 契约要求 CHAT 会话不发 need_clarify。
+     */
+    public FollowupOutcome stream(String questionMd, String solutionMd, String content, JsonNode anchors, Long userId,
+            Long sessionId, Long messageId, boolean chatMode, DeltaSink sink) {
+        String prompt = buildPrompt(questionMd, solutionMd, content, anchors, chatMode);
         CountDownLatch latch = new CountDownLatch(1);
         AtomicBoolean failed = new AtomicBoolean(false);
         AtomicBoolean sinkBroken = new AtomicBoolean(false);
@@ -157,7 +166,8 @@ public class FollowupOrchestrator {
         String clarifyQuestion = null;
         List<String> options = new ArrayList<>();
         String text = full.toString();
-        if (!failed.get() && text.trim().startsWith("{")) {
+        // A131：CHAT 会话永不进入 clarify 分支（契约 §5.3：CHAT 不得发 need_clarify）
+        if (!chatMode && !failed.get() && text.trim().startsWith("{")) {
             try {
                 JsonNode node = jsonMapper.readTree(stripFences(text));
                 if (node != null && node.path("clarify").asBoolean(false)) {
@@ -187,7 +197,16 @@ public class FollowupOrchestrator {
         return text != null && text.trim().startsWith("{");
     }
 
-    private String buildPrompt(String questionMd, String solutionMd, String content, JsonNode anchors) {
+    private String buildPrompt(String questionMd, String solutionMd, String content, JsonNode anchors,
+            boolean chatMode) {
+        if (chatMode) {
+            // A131：无题面的 CHAT —— 只用 chat.md，不给题面/解析，也不允许模型反问
+            StringBuilder sb = new StringBuilder(promptRepository.chatPrompt());
+            sb.append("\n\n【学习者原话】\n").append(nullToEmpty(content));
+            sb.append("\n\n【锚点 anchors】\n")
+                    .append(anchors == null || anchors.isNull() ? "null" : anchors.toString());
+            return sb.toString();
+        }
         StringBuilder sb = new StringBuilder(promptRepository.followupPrompt());
         sb.append("\n\n【题目】\n").append(nullToEmpty(questionMd));
         sb.append("\n\n【完整解析】\n").append(nullToEmpty(solutionMd));

@@ -466,7 +466,7 @@ public class PageService {
             question.setStemMd(fresh.get(i).stemMd);
             question.setStemBlocks(EMPTY_BLOCKS);
             question.setSplitConfidence(SplitQuality.scaleConfidence(fresh.get(i).confidence()));
-            question.setSplitBbox(bboxJson(fresh.get(i)));
+            question.setSplitBbox(bboxJson(fresh.get(i), page.getId(), nextOrder + i));
             question.setSolveState("pending");
             question.setCreateSource("AUTO_SPLIT");
             questionMapper.insert(question);
@@ -767,7 +767,8 @@ public class PageService {
         for (Question question : result.getRecords()) {
             items.add(new QuestionSummary(question.getId(), question.getOrderIndex(), question.getSubject(),
                     question.getStemMd(), jsonOrEmpty(question.getStemBlocks()),
-                    question.getSplitConfidence(), jsonOrNull(question.getSplitBbox()), question.getSolveState()));
+                    question.getSplitConfidence(), jsonOrNull(question.getSplitBbox()), question.getSolveState(),
+                    question.getShortAnswer()));
         }
         return PagedResult.of(items, current, pageSize, result.getTotal());
     }
@@ -945,7 +946,7 @@ public class PageService {
             question.setStemMd(plans.get(i).stemMd);
             question.setStemBlocks(EMPTY_BLOCKS);
             question.setSplitConfidence(SplitQuality.scaleConfidence(plans.get(i).confidence()));
-            question.setSplitBbox(bboxJson(plans.get(i)));
+            question.setSplitBbox(bboxJson(plans.get(i), page.getId(), i));
             question.setSolveState("pending");
             question.setCreateSource(createSource);
             questionMapper.insert(question);
@@ -1044,16 +1045,30 @@ public class PageService {
 
     /** 置信度落到 numeric(3,2)：clamp 0~1 并保留两位；null 保持 null（= 模型未提供）。 */
 
-    /** bbox 只写「四项都齐」的情况；缺任一项就整条留 null（部分 bbox 对前端没有意义）。 */
-    private String bboxJson(QueryPlan plan) {
+    /**
+     * bbox 只写「四项都齐」的情况；缺任一项就整条留 null（部分 bbox 对前端没有意义）。
+     *
+     * <p>A132（todos-035）：模型给的是相对比例，但实测会出现 {@code y+h>1}（如 y=1.08,h=0.22），
+     * 前端按比例裁切会越界，故落库前 clamp：x/y 截到 [0,1]，w ≤ 1-x、h ≤ 1-y；越界打 WARN 留痕。</p>
+     */
+    private String bboxJson(QueryPlan plan, Long pageId, Integer orderIndex) {
         if (plan.bboxX() == null || plan.bboxY() == null || plan.bboxW() == null || plan.bboxH() == null) {
             return null;
         }
+        double x = plan.bboxX();
+        double y = plan.bboxY();
+        double w = plan.bboxW();
+        double h = plan.bboxH();
+        double[] clamped = SplitQuality.clampBbox(x, y, w, h);
+        if (SplitQuality.bboxChanged(x, y, w, h, clamped)) {
+            log.warn("split bbox out of range, clamped: pageId={} orderIndex={} raw={},{},{},{} -> {},{},{},{}",
+                    pageId, orderIndex, x, y, w, h, clamped[0], clamped[1], clamped[2], clamped[3]);
+        }
         ObjectNode node = objectMapper.createObjectNode();
-        node.put("x", plan.bboxX());
-        node.put("y", plan.bboxY());
-        node.put("w", plan.bboxW());
-        node.put("h", plan.bboxH());
+        node.put("x", clamped[0]);
+        node.put("y", clamped[1]);
+        node.put("w", clamped[2]);
+        node.put("h", clamped[3]);
         return node.toString();
     }
 
@@ -1092,7 +1107,8 @@ public class PageService {
         for (Question question : questions) {
             summaries.add(new QuestionSummary(question.getId(), question.getOrderIndex(), question.getSubject(),
                     question.getStemMd(), jsonOrEmpty(question.getStemBlocks()),
-                    question.getSplitConfidence(), jsonOrNull(question.getSplitBbox()), question.getSolveState()));
+                    question.getSplitConfidence(), jsonOrNull(question.getSplitBbox()), question.getSolveState(),
+                    question.getShortAnswer()));
         }
         return new PageResponse(page.getId(), page.getStatus(), page.getSource(), page.getImageWidth(),
                 page.getImageHeight(), page.getQuestionCount(), page.getDetectNote(), summaries);

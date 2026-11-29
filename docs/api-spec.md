@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.37**（2026-11-29）
+> 版本：**v1.38**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -199,7 +199,7 @@
 | `subject` `subject` | varchar(20) | ✓ | `MATH` \| `NETWORK` |
 | `stem_md` `stemMd` | text | ✓ | 题面 Markdown，公式用 `$...$` / `$$...$$` |
 | `stem_blocks` `stemBlocks` | jsonb | | 结构块（可空）：`[{type:"text"\|"formula"\|"table"\|"image", ...}]` |
-| `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**）；前端**不得**自行截断正文伪造 |
+| `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**；**v1.38：`final_answer` 本身畸形时同样置 `null`**——`$` 未闭合、整段只剩转义符、没有可读内容都算畸形，宁可空着也不落垃圾给卡片/复习展示）；前端**不得**自行截断正文伪造 |
 | `split_confidence` `splitConfidence` | numeric(3,2) | | **只读**（v1.23）：识图阶段该题的模型自评置信度 0~1 两位小数；`null` = 未提供。用于前端提示「识别可能有误」与人工优先核对，**不参与任何自动判定** |
 | `split_bbox` `splitBbox` | jsonb | | **只读**（v1.23）：识图阶段该题在原图上的相对位置 `{x,y,w,h}`（0~1 比例，x/y 为左上角）；`null` = 未提供。可用于框选对话框的初始区域。**必须已被裁剪到 `0~1`**（v1.36）：实现若拿到 `y+h>1` 越界值须 clamp，前端不得收到越界坐标 |
 | `solve_state` `solveState` | varchar(20) | ✓ | `pending`\|`running`\|`done`\|`skipped`\|`failed`\|`invalid`（v1.16 新增：题面经复核确认不足，本题作废、不生成沉淀） |
@@ -263,7 +263,7 @@ ull |
 | `knowledge_point_names` `—` | jsonb | | P4 返回的**原始知识点名**（未归一、未去重），仅用于匹配规则变更后重算 `knowledge_point_ids`；**不下发到任何响应**；历史行为 `NULL`（无法反推，v1.12 新增） |
 | `status` `status` | varchar(16) | ✓ | `draft` \| `pending` \| `confirmed` |
 | `confidence` `confidence` | numeric(3,2) | | 0.00–1.00，闸门给出 |
-| `gate_report` `gateReport` | jsonb | | 闸门明细：`{rule, result, reason}` 数组；**`rule` 有八个取值（v1.23 起）**：`confidence` \| `solutionDepth` \| `methodPresent` \| `errorCauseEvidence` \| `solvability` \| `answerUniqueness` \| `answerOptionConsistency` \| `noSolutionClaim`（后四者**可选**，条件不成立时整条不出现）；`result` ∈ `pass` \| `fail`。**语义**：`solvability=fail` 只表示「解答声称条件不足，而复核认为题面条件充分」；`solvability=pass` 表示「复核确认题面确实不足」——这是**题面问题**，不是解答错误。`answerUniqueness=fail` 表示「题面含选项，但答案字母数与单选/多选判定不符」（如单选题给出两个选项）——这是**答案问题**。**规则名沿革（v1.20）**：该规则在 v1.19 叫 `optionCheck`，与 `message.quality.optionCheck`（三重自检的「选项回代」）撞名不同义，故改名；存量 `gate_report` 里仍是 `optionCheck` 的行由一次性迁移改写为 `answerUniqueness`，两端**只认新名**。三者均**不**代表答案正确。**触发范围纪律（v1.19）**：`solvability` 的触发判定只看解答的**结论段**（`## 最终答案` 起；无该段则取全文末尾 200 字），**不得**对整篇正文做关键词包含匹配。**`answerOptionConsistency=fail`（v1.22）** 表示「选择题给出的字母与 `finalAnswer` 里抄写的选项原文不属于同一行」——属**答案问题**（落 `draft`，不是题面问题）；该规则**只读 `final_answer`**（`solution_md` 可能不含答案段），且当解答未按「选 X：<原文>」格式书写时**整条不出现**，服务端只打命中/未命中计数日志。**`noSolutionClaim=fail`（v1.23）** 表示「解答结论声称本题无解 / 题面自相矛盾 / 不存在这样的函数」——这类结论**不可自证**，故 `fail` 的语义是「需人工确认」，与 `solvability` 分开记：`solvability` 判「题面条件是否足够」，`noSolutionClaim` 判「答案是否宣称不存在」。该规则命中时**无论定向复核结果如何都落 `draft`**（不得直接进 `pending`）；判定只读结论段（同 `solvability` 的触发范围纪律）。**`reason` 是纯文本（v1.31）**：可能夹带选项原文或畸形 LaTeX（实测出现过 `极限值为 \$`），前端**按原文纯文本展示**，不得当公式或 HTML 渲染，也不得据此反推答案 |
+| `gate_report` `gateReport` | jsonb | | 闸门明细：`{rule, result, reason}` 数组；**`rule` 有十个取值（v1.23 起八值，v1.38 增两值）**：`confidence` \| `solutionDepth` \| `methodPresent` \| `errorCauseEvidence` \| `solvability` \| `answerUniqueness` \| `answerOptionConsistency` \| `noSolutionClaim` \| **`finalAnswerWellFormed`** \| **`answerBodyConsistency`**（前四者常驻，其余六个**可选**，条件不成立时整条不出现）。**v1.38 新增两条都是确定性检查、零模型成本**：`finalAnswerWellFormed=fail` 表示 `final_answer` 畸形（`$` 未闭合、只剩转义符、去空白后为空）；`answerBodyConsistency=fail` 表示 `final_answer` 与 `solution_md` 末尾「最终答案」段可读文本不一致（归一化后比对，畸形段先由前一条拦下）。实测背景：一次真实解答正文算出 `3`、最终答案段写成 `极限值为 \$。`、`final_answer` 落成 `1`，四条常驻闸门全绿。**过渡说明（v1.38）**：本版**先不动** `/enums` 的 `gateRule`（仍八值），以免 A130 的契约驱动用例 `EnumContractTest` 立刻变红；A135 落地时把 `/enums` 与测试里「八个取值」的解析一起改成十值（`parseGateRules` 的 `values.size() < 8` / `== 8` 也要改），两处必须同一次提交。`result` ∈ `pass` \| `fail`。**语义**：`solvability=fail` 只表示「解答声称条件不足，而复核认为题面条件充分」；`solvability=pass` 表示「复核确认题面确实不足」——这是**题面问题**，不是解答错误。`answerUniqueness=fail` 表示「题面含选项，但答案字母数与单选/多选判定不符」（如单选题给出两个选项）——这是**答案问题**。**规则名沿革（v1.20）**：该规则在 v1.19 叫 `optionCheck`，与 `message.quality.optionCheck`（三重自检的「选项回代」）撞名不同义，故改名；存量 `gate_report` 里仍是 `optionCheck` 的行由一次性迁移改写为 `answerUniqueness`，两端**只认新名**。三者均**不**代表答案正确。**触发范围纪律（v1.19）**：`solvability` 的触发判定只看解答的**结论段**（`## 最终答案` 起；无该段则取全文末尾 200 字），**不得**对整篇正文做关键词包含匹配。**`answerOptionConsistency=fail`（v1.22）** 表示「选择题给出的字母与 `finalAnswer` 里抄写的选项原文不属于同一行」——属**答案问题**（落 `draft`，不是题面问题）；该规则**只读 `final_answer`**（`solution_md` 可能不含答案段），且当解答未按「选 X：<原文>」格式书写时**整条不出现**，服务端只打命中/未命中计数日志。**`noSolutionClaim=fail`（v1.23）** 表示「解答结论声称本题无解 / 题面自相矛盾 / 不存在这样的函数」——这类结论**不可自证**，故 `fail` 的语义是「需人工确认」，与 `solvability` 分开记：`solvability` 判「题面条件是否足够」，`noSolutionClaim` 判「答案是否宣称不存在」。该规则命中时**无论定向复核结果如何都落 `draft`**（不得直接进 `pending`）；判定只读结论段（同 `solvability` 的触发范围纪律）。**`reason` 是纯文本（v1.31）**：可能夹带选项原文或畸形 LaTeX（实测出现过 `极限值为 \$`），前端**按原文纯文本展示**，不得当公式或 HTML 渲染，也不得据此反推答案 |
 | `embedding` — | vector(1024) | | **不下发**，用于相似题召回 |
 | `version` `version` | int | ✓ | 乐观锁，默认 0 |
 | `deleted_at` `deletedAt` | timestamptz | | 软删除；7 天后物理清除 |
@@ -1631,6 +1631,7 @@ mock/
 | v1.35 | 2026-11-29 | **把 v1.34 的「实现漏项」改成「已补齐」**（round-034 复核）：§5.9 的 `solveState`/`gateRule` 段不再声称实现缺值，改为记录 A130 已补齐并有契约驱动用例 `EnumContractTest` 守着（实测 6 值 / 8 值）。口径不变：`/enums` 与 §4.1 冲突时改实现、不改断言。本版不含：任何字段/枚举变更。 |
 | v1.36 | 2026-11-29 | **验收集（033 交付 + 两处实现缺陷）**：① §5.3 增「`intent=CHAT` 不得发 `need_clarify`」——实测 `POST /api/sessions/{id}/messages` 在 CHAT 会话里对「求极限 lim sin3x/x」这种完整题面回 `need_clarify`（`你问的是哪一步？`），根因是 CHAT 复用了 `prompts/followup.md`；② §3.6 `split_bbox` 增「必须已裁剪到 `0~1`」——实测库内 506 条 bbox 有 6 条 `y+h>1`（本轮新增页 `813` 的 `orderIndex=4` 为 `y=1.08,h=0.22`）。本版不含：任何字段/枚举/错误码新增（两处都是实现要追平契约）。 |
 | v1.37 | 2026-11-29 | **对话即入口的两处补口（所有者验收现场）**：① §5.3 放宽 `content`——`pageId` 非空时允许空串，语义「直接解答这一页」，否则 `GLEAN-9001`；② §5.2 `QuestionSummary` 增只读 `shortAnswer`（= `question.short_answer`，`done` 时为首句 ≤200 字），会话题目卡用它显示答案，不再逐题拉详情。实测背景：贴图后 `canSend = draft.trim().length > 0` 导致「拆好了却发不出去」，且旧工作台的「全部解答」没有随 D-2′ 搬进对话，题卡永远停在 `pending`。本版不含：新增端点/错误码。 |
+| v1.38 | 2026-11-29 | **对话链路两处纠偏（验收现场实测）**：① §5.3 明确「composer 里像题的文本走建页+解答流水线，CHAT 直答只用于闲聊」——实测同一道题 CHAT 直答给 `\frac{1}{2}`（正确答案 3），而走 `POST /api/pages`(text) + `solve` 的正文算对了 3；② §3.7 `gate_report.rule` 增两值 `finalAnswerWellFormed` / `answerBodyConsistency`（确定性、零模型成本），因为实测出现「正文 3 / 最终答案段 `极限值为 \$。` / `final_answer=1` 三处矛盾而四闸全绿」；③ §3.1 `short_answer` 补「`final_answer` 畸形时置 `null`」。**过渡**：本版不动 `/enums` 的 `gateRule`（仍八值），A135 落地时与 `EnumContractTest` 同一次提交改十值。 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。
