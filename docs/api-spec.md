@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.32**（2026-11-29）
+> 版本：**v1.33**（2026-11-29）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -326,7 +326,7 @@ ull |
 | `user_id` `userId` | bigint FK | ✓ | |
 | `title` `title` | varchar(120) | ✓ | |
 | `knowledge_point_id` `knowledgePointId` | bigint NULL | | 可为「未挂载」 |
-| `origin` `origin` | varchar(16) | ✓ | **v1.29 新增**：`MANUAL` \| `SEDIMENT` \| `SUGGEST`；由**服务端**按创建路径写入，缺省 `MANUAL`；前端只读。**v1.30 澄清**：`SUGGEST` 的判定依据是「推荐→建卡」的**内存指纹**（30 分钟窗口、命中即消费、进程重启即失效），重启后同一次推荐建卡会降级为 `MANUAL`——**属预期，不是缺陷**；前端不得由 `origin` 反推「模型是否给过建议」 |
+| `origin` `origin` | varchar(16) | ✓ | **v1.29 新增**：`MANUAL` \| `SEDIMENT` \| `SUGGEST`；由**服务端**按创建路径写入，缺省 `MANUAL`；前端只读。**v1.30 澄清**：`SUGGEST` 的判定依据是「推荐→建卡」的**内存指纹**（30 分钟窗口、命中即消费、进程重启即失效），重启后同一次推荐建卡会降级为 `MANUAL`——**属预期，不是缺陷**；前端不得由 `origin` 反推「模型是否给过建议」。**v1.33 增第四值 `AUTO`**：`A104` 卡片自动生成任务（每日 04:30、门槛「`pending`+`confirmed` 沉淀数 ≥ 3」）建出的卡，**落库持久**，与 `SUGGEST`（内存指纹、不持久）不是一回事——`SUGGEST` 是用户点了推荐、`AUTO` 是系统自己建 |
 | `summary_md` `summaryMd` | text | | 由用户或聚合建议生成的概述，**不复制沉淀正文** |
 | `sediment_count` `sedimentCount` | int | | 派生值，由 `card_sediment` 统计 |
 | `created_at` / `updated_at` | timestamptz | ✓ | |
@@ -510,7 +510,7 @@ ull |
 | `userRole` | `USER`, `ADMIN` | `app_user.role`、`me.role`（v1.26） |
 | `subjectOrigin` | `SEED`, `MODEL`, `ADMIN` | `subject.origin`（v1.26；`MODEL` = 模型造词） |
 | `subjectStatus` | `ACTIVE`, `PENDING`, `DISABLED` | `subject.status`（v1.26；`PENDING` = 待管理员确认，题目照常可用） |
-| `cardOrigin` | `MANUAL`, `SEDIMENT`, `SUGGEST` | `card.origin`（v1.29） |
+| `cardOrigin` | `MANUAL`, `SEDIMENT`, `SUGGEST`, `AUTO` | `card.origin`（v1.29；`AUTO` 见 v1.33） |
 
 > **枚举大小写规则**：任务类/身份类用 `UPPER_SNAKE`；状态类用 `lower_snake`；`mastery` 用数字。**不要**在前端维护第二套映射文案表之外的命名。
 
@@ -783,6 +783,7 @@ queued → running → done
 ```json
 { "content": "第二步为什么能直接代入？", "anchors": { "questionId": 31, "stepNo": 2, "quote": "lim" } }
 - 请求字段（v1.32）：`content`（必填，非空、≤4000 字）、`anchors`（可选，追问定位）、`pageId`（可选，把一条**已拆好的页**挂到这条消息上，用于在会话里渲染题目卡；闲聊不传）
+- **`pageId` 是双写（v1.33）**：同一次请求产生的 USER 消息与它触发的 ASSISTANT 消息，两行的 `page_id` **相同**。前端无需自己配对，直接按当前消息的 `pageId` 取题即可；`pageId` 校验失败（不存在/非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**返回 JSON
 ```
 - 响应：`text/event-stream`，事件见 §6（`meta.intent` 为 `FOLLOWUP` 或 `CHAT`）
 - 特有错误：`GLEAN-3001`（会话不存在）、`GLEAN-3002`（会话已归档）、`GLEAN-3003`（并发：同用户已有求解在跑，`details.retryAfter`＝整数秒）、**`GLEAN-2006`（v1.32：`pageId` 不存在或不是本人的页）**、**`GLEAN-2009`（v1.32：`pageId` 指向的页 `status` 不是 `parsed`）**
@@ -1117,7 +1118,8 @@ queued → running → done
 #### `GET /api/meta/enums`
 - 鉴权：公开
 - 响应 `200`：`{ "subject": ["MATH","NETWORK"], "solveState": [...], ... }`；实现**可**额外返回 `labels` 对象（枚举键 → 中文标签，如 `{"solveState":{"pending":"待解答"}}`），前端**可选**使用，缺失时回退本地映射。
-- 说明：供前端开发期做一致性自检（`pnpm check:enums`），**生产可由前端静态维护**。
+- 说明：供前端开发期做一致性自检（`pnpm check:enums`），其余枚举**生产可由前端静态维护**。
+- **`subject` 例外（v1.33）**：必须由学科词表（§3.20）的 `ACTIVE` 项按 `sortOrder` 生成，不得硬编码；`labels.subject` 同源取 `label`。理由：v1.26 起学科以词表为准，若 `/enums` 另给一份名单就会出现两套真相（实测实现仍硬编码 `[MATH, NETWORK]`，已派 A129）
 
 #### `GET /api/meta/subjects` （v1.29）
 - 鉴权：用户（**不需要 ADMIN**；与 §5.10 的 `/api/admin/subjects` 区分——本端点只读、只返回 `ACTIVE`）
@@ -1615,6 +1617,7 @@ mock/
 | v1.30 | 2026-11-28 | **统一批次 026 追认（A117–A123）+ 三处过时表述纠正**（核实 `docs/backend-todos-026-impl-001.md`、`docs/agent-todos-026-impl-001.md`，并自查代码、库内数据、22:14 测试（74 例 / 0 失败 / 11 跳过）与活体探针）：① **A117 写入 §5.10 preview**——同 `sha256` 已有 `validated` 批次时先删旧批次与其行再建新批，同文件反复预检只留最新审计（实测 `smoke-good.csv` 6 次预检后仅存 1 条 `validated`，`rolled_back` 9 条历史保留）；② **A123 写入 §5.2**——学科自动判定按 `glean.ai.subject-keywords` 逐题匹配，唯一命中且 `ACTIVE` 才改写，多命中/零命中一律保持请求值；③ §3.11 `card.origin` 的 `SUGGEST` 明确为**内存指纹**（30 分钟、重启即失效），重启后降级 `MANUAL` 属预期；④ 删掉 §5.10 顶部「本组不含导入三端点、A110–A112 未实现」的过时段落（v1.27 已实现，本组 10 个）；⑤ 追认已落实现并用活体验证：`POST /api/pages` 的 `text`（201 / `questionCount=2` / 无图三列 `null` / `source=PASTE`）、`question.shortAnswer`（穷举 8 条均为「答案段首句」，其中 `极限值为 \\$` 是解答原文本身，非抽取截断）、`GET /api/me/stats`（六组键全中，空账号全零）、`GET /api/meta/subjects`（只返 `ACTIVE`、按 `sortOrder`）、`PATCH /api/questions/`{id}`/subject`（`GLEAN-2006`→404、`GLEAN-1006`→403、`GLEAN-2009`→400，均实测）。**本版不含**：学科种子补到 10 项（等管理页验收）、`card.origin` 指纹持久化（A124 待裁决）、导入额度放宽（A116 已裁决不放宽） | B、C 同步升 v1.30 |
 | v1.31 | 2026-11-28 | **响应走查清单 `docs/acceptance-checklist-001.md` §B：三处澄清（不新增功能）** —— ① §5.1 `GET /api/auth/me` 补明「`createdAt`（注册时间）与 `role` **都已下发**，前端可直接展示」；② §3.7 `gate_report` 补明「`reason` 是**纯文本**，可能夹带选项原文或畸形 LaTeX（实测 `极限值为 \$`），前端按原文展示、不当公式渲染、不据此反推答案」；③ §5.10 补明「`summary.unchanged`（汇总层五键）与 `rows[].action=skip`（行层四值）是**两层字段**，不得互替互校」。对应 §B 的三条误报：B-02（卡片来源看不到——前端 `CardListView.vue:85` / `CardDetailView.vue:145` 已渲染三态徽标、库内 23 张卡含 `SUGGEST` 2 张）、B-03（「契约写 `skip`」过时）、B-07（`MeResponse` 早就有 `createdAt`/`role`，真问题是 `ProfileView.vue` 没展示）。**本版不含**：`card.origin=SUGGEST` 落表（A124 判不落，要做从 V16 起）、题号从 1 起（B-08 待裁决，建议前端显示层 `orderIndex+1`、契约不动）、单题 CRUD（B-05 未做）、学科管理页面（B-06 有 API 无页面） |
 | v1.32 | 2026-11-29 | **A126 错误响应固化 + B59 解阻（`message.pageId`）**（核实 `docs/backend-a126-sse-error-json-001.md`、`docs/refactor-consolidated-delivery-001.md`，并自跑 `mvnw -B test` = 77 tests / 0 failures / 11 skipped、活体三连追问 200×3、前端三闸门 typecheck+check:copy+build 全过）：① **§6.4 补明「错误响应一律 `application/json`，与请求的 `Accept` 无关」**——`GlobalExceptionHandler` 已改为绕开内容协商直写 JSON（`isCommitted` 保护、保留 `Retry-After` 与 `X-Trace-Id`），`Accept: text/event-stream` + 空 `content` 实测 `400` + 四键 JSON（修复前是 `500` 空体）；② 同轮修掉**追问端点漏释放并发闸门**（`FollowupService` 只 `unregister` 不 `releaseSolve` → 该用户此后永久吃 `GLEAN-3003`，只能重启恢复），新增 `SseGateTest` 三例把缺陷形状固定成测试；③ **§3.6 `message` 新增 `page_id`、§5.3 请求新增可选 `pageId`、消息响应补 `pageId`**——解阻 B59「拆题结果进消息内卡片」：`pageId` 不存在或非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`；表数不变（22），字段 +1。**本版不含**：`session.kind`（`mode` 已够用，不引入同义字段）、`card.origin` 新枚举值（B74 无数据源，不造假徽标）、B-09 页签历史策略（保持 `replaceState`，并撤回 029 §1 里「后退回到上一个 tab」那条与「不新增历史条目」互斥的要求） |
+| v1.33 | 2026-11-29 | **剩余任务一次派发前的三处契约锁定**（对应 `docs/agent-todos-031.md` 的五波派发）：① §5.3 写明 **`pageId` 双写**——同一次请求产生的 USER 与 ASSISTANT 两行 `page_id` 相同，前端无需自己配对；`pageId` 校验（不存在/非本人 → `GLEAN-2006`、页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**落成 JSON；② §3.11 `origin` 与 §4.1 `cardOrigin` 增**第四值 `AUTO`**（A104 每日 04:30 自动建卡、门槛 `pending`+`confirmed` ≥ 3，**落库持久**，与 `SUGGEST` 的内存指纹不是一回事）；③ §5.9 `GET /api/meta/enums` 的 `subject` 与 `labels.subject` **必须由词表 `ACTIVE` 项按 `sortOrder` 生成**，其余枚举仍允许前端静态维护（实测实现仍硬编码 `[MATH, NETWORK]`，已派 A129）。端点 68 / 表 22 不变。**本版不含**：学科种子补到 10 项（等管理页验收后再补）、单题 CRUD（B-05）、`session.kind`（`mode` 已够用） |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。
