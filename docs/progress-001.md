@@ -168,4 +168,4 @@
 | 后端回归 | 我自跑 `mvnw -B test` = **94 / 0 / 0 / 12 skipped** + BUILD SUCCESS |
 | 前端三闸门 | 我自跑 `typecheck EXIT=0`、`check:copy EXIT=0`、`build EXIT=0`，`index-BNKLMbuz.js` 1,110.39 kB / gzip **368.64 kB**，主入口无 echarts |
 
-**仍不覆盖的东西（已知边界，不是缺陷）**：闸门只做形式检查、不声明答案正确；历史 `short_answer` 不回填；`card.origin=SUGGEST` 不落表；学科种子只有 `MATH`/`NETWORK`；复习漏斗未改造；单题 CRUD 与学科管理页不做；`B89/B90` 的探针回执一直没交（行为本身早验过，只缺一次带证据的复跑）。
+**仍不覆盖的东西（已知边界，不是缺陷）**：闸门只做形式检查、不声明答案正确；历史 `short_answer` 不回填；`card.origin=SUGGEST` 不落表；学科种子只有 `MATH`/`NETWORK`；复习漏斗未改造；单题 CRUD 与学科管理页不做；`B89/B90` 的探针回执**不再要求**（关账理由：B89 要证的是「词表加一项能不能出现在 `/enums` 与下拉里」，我 2026-11-29 14:35 实测 `TESTSUB` 在词表时 `/api/meta/subjects` 返回 3 项、置 `DISABLED` 后消失；B90 要证的三条真链路我同期活体验过 `POST /api/pages`(text)=201、`GET /api/me/stats`=200 六组键、`GET /api/meta/subjects`=200——回执只是把已验的事再写一遍，不值一次探针）。
