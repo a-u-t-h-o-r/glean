@@ -41,15 +41,13 @@ public class FollowupService {
     /** A133：追问正文上限（契约 v1.37 §5.3，超过即 9001）。 */
     private static final int MAX_CONTENT_CHARS = 4000;
 
-    /**
-     * A133：带 pageId 的空内容请求，落库 content_md 仍是空串（契约要求），
-     * 但送给模型的提示不能是空串，否则模型只能反问；这里给一句等价的自然语言。
-     */
-    private static String promptContentFor(String content, Long pageId) {
-        if (content != null && !content.isBlank()) {
-            return content;
-        }
-        return pageId == null ? "（空）" : "我上传了一页题目（pageId=" + pageId + "），请简短确认已收到并说明可以直接开始解答。";
+    /** todos-038 P2：建页后的开场白固定文案（不调模型），N=0 时给换图提示。 */
+    private static final String PAGE_ACK_MODEL = "PAGE_ACK";
+
+    private static String pageAckText(long questionCount) {
+        return questionCount > 0
+                ? "这一页共 " + questionCount + " 题，答案显示在下方题目卡片。"
+                : "这一页没识别出题目，可以点『重试』换一张图。";
     }
 
     private final SessionService sessionService;
@@ -119,7 +117,9 @@ public class FollowupService {
             SseEmitter emitter) {
         Message message = null;
         try {
-            String model = props.getAi().getDeepseek().getModel();
+            // todos-038 P2：「空 content + pageId」= 建页后的开场白，不调模型，只落固定文本。
+            boolean pageAck = (content == null || content.isBlank()) && pageId != null;
+            String model = pageAck ? PAGE_ACK_MODEL : props.getAi().getDeepseek().getModel();
             String anchorsJson = anchors == null ? null : objectMapper.writeValueAsString(anchors);
             // A133：content_md 是 NOT NULL DEFAULT ''，空内容按空串落库（不写 null）
             message = persistence.beginFollowup(session, content == null ? "" : content, anchorsJson, model, pageId);
@@ -129,6 +129,10 @@ public class FollowupService {
                     "messageId", message.getId(),
                     "questionId", session.getQuestionId(),
                     "intent", intent));
+            if (pageAck) {
+                sendPageAck(userId, session, pageId, message, emitter);
+                return;
+            }
             send(emitter, "status", mapOf("stage", "retrieving"));
             send(emitter, "status", mapOf("stage", "solving"));
 
@@ -144,7 +148,7 @@ public class FollowupService {
             boolean chatMode = session.getQuestionId() == null;
 
             FollowupOrchestrator.FollowupOutcome outcome = orchestrator.stream(questionMd, solutionMd,
-                    promptContentFor(content, pageId), anchors, userId, session.getId(), message.getId(), chatMode,
+                    content, anchors, userId, session.getId(), message.getId(), chatMode,
                     delta -> {
                         try {
                             send(emitter, "delta", mapOf("text", delta));
@@ -236,6 +240,32 @@ public class FollowupService {
                     Map.of("reason", "页状态为 " + page.getStatus() + "，只有 parsed 页可挂到消息上"));
         }
         return pageId;
+    }
+
+    /**
+     * todos-038 P2：建页后的开场白——不调用任何模型，题数从库统计，事件序列 meta → delta → done。
+     * `model` 落 {@code PAGE_ACK}、`tokensIn/tokensOut` 恒 0，便于统计省下的模型调用次数。
+     */
+    private void sendPageAck(Long userId, Session session, Long pageId, Message message, SseEmitter emitter) {
+        long questionCount = 0;
+        if (pageId != null) {
+            questionCount = questionMapper.selectCount(new LambdaQueryWrapper<Question>()
+                    .eq(Question::getPageId, pageId)
+                    .ne(Question::getSolveState, "invalid")
+                    .isNull(Question::getDeletedAt));
+        }
+        String text = pageAckText(questionCount);
+        message.setContentMd(text);
+        message.setTokensIn(0);
+        message.setTokensOut(0);
+        persistence.finishFollowupSuccess(message);
+        send(emitter, "delta", mapOf("text", text));
+        send(emitter, "done", mapOf(
+                "messageId", message.getId(),
+                "usage", mapOf("tokensIn", 0, "tokensOut", 0),
+                "jobId", null));
+        log.info("page ack without model: sessionId={} pageId={} userId={} questionCount={}",
+                session.getId(), pageId, userId, questionCount);
     }
 
     private String latestSolution(Long sessionId) {

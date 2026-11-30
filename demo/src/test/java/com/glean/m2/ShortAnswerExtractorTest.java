@@ -55,4 +55,73 @@ class ShortAnswerExtractorTest {
         assertEquals(ShortAnswerExtractor.MAX_LENGTH, extracted.length());
         assertTrue(extracted.startsWith("答"));
     }
+
+    // ---------- todos-038 P3（v1.40 §3）：按题型取 ----------
+
+    private static final String CHOICE_STEM = """
+            下列函数在 $x=2$ 处的切线斜率是（ ）
+            A. $1$
+            B. $2$
+            C. $4$
+            D. $8$
+            """;
+
+    @Test
+    void detectsKindFromStem() {
+        assertEquals(ShortAnswerExtractor.Kind.CHOICE, ShortAnswerExtractor.kindOf(CHOICE_STEM));
+        assertEquals(ShortAnswerExtractor.Kind.FILL, ShortAnswerExtractor.kindOf("已知 $f(x)=x^2$，则 $f(3)=$ ____。"));
+        assertEquals(ShortAnswerExtractor.Kind.CALC, ShortAnswerExtractor.kindOf("求极限 $\\lim_{x\\to0}\\frac{\\sin 3x}{x}$"));
+        assertEquals(ShortAnswerExtractor.Kind.OTHER, ShortAnswerExtractor.kindOf("你好，介绍一下你自己。"));
+        assertEquals(ShortAnswerExtractor.Kind.OTHER, ShortAnswerExtractor.kindOf(null));
+    }
+
+    @Test
+    void choiceAnswerIsLetter() {
+        assertEquals("C", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n选 C：$4$。"));
+        assertEquals("B", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n答案：B"));
+    }
+
+    @Test
+    void choiceAnswerKeepsMultipleLetters() {
+        String stem = "下列正确的是（ ）\nA. 甲\nB. 乙\nC. 丙\nD. 丁";
+        assertEquals("A、C", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n答案：A、C"));
+        assertEquals("A、C", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n选 A,C"));
+    }
+
+    @Test
+    void choiceAnswerReturnsNullWhenNoLetterAndNoOptionText() {
+        // 答案段既没有「选 X」也没有任何选项原文 → 不猜，返回 null。
+        assertNull(ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n显然成立。"));
+        // 只有一个选项行 + 问法：仍判 CHOICE，答案对不上任何选项 → null。
+        assertNull(ShortAnswerExtractor.extract("下列正确的是（ ）\nA. 甲", "## 最终答案\n\n显然成立。"));
+    }
+
+    @Test
+    void choiceAnswerFallsBackToOptionText() {
+        // 只写了选项原文、没写字母：用题面选项表反查字母（只认整段相等，不认包含）。
+        assertEquals("C", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n$4$"));
+        assertEquals("C", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n4"));
+        // 多解歧义（$2$ 与 $4$ 都不整段相等）不猜：真的等于某一条才反查。
+        assertEquals("B", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n$2$"));
+    }
+
+    @Test
+    void fillAnswerKeepsFilledValue() {
+        String stem = "已知 $f(x)=x^2$，则 $f(3)=$ ____。";
+        assertEquals("$3$", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n应填 $3$"));
+        // 有等号时取右侧（落单的收尾 `$` 丢弃）。
+        assertEquals("3", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n$\\underline{\\quad}=3$"));
+    }
+
+    @Test
+    void fillAnswerReturnsNullWithoutAnswerSection() {
+        assertNull(ShortAnswerExtractor.extract("填空 ____。", "## 分步解析\n\n只有过程。"));
+    }
+
+    @Test
+    void calcAnswerReturnsResult() {
+        String stem = "求极限 $\\lim_{x\\to0}\\frac{\\sin 3x}{x}$";
+        assertEquals("$3$", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n故极限为 $3$。"));
+        assertNull(ShortAnswerExtractor.extract(stem, "## 分步解析\n\n只有过程。"));
+    }
 }

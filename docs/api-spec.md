@@ -1,6 +1,6 @@
 # Glean 接口契约文档（api-spec）
 
-> 版本：**v1.39**（2026-11-29）
+> 版本：**v1.40**（2026-11-30，收尾冻结版：68 端点 / 22 表 / 42 错误码，冻结声明见 §8 末尾）
 > 状态：**契约源（Single Source of Truth）**
 > 适用：`docs/backend-guide.md` 与 `docs/frontend-guide.md` 都必须以本文档为准。
 
@@ -199,7 +199,7 @@
 | `subject` `subject` | varchar(20) | ✓ | `MATH` \| `NETWORK` |
 | `stem_md` `stemMd` | text | ✓ | 题面 Markdown，公式用 `$...$` / `$$...$$` |
 | `stem_blocks` `stemBlocks` | jsonb | | 结构块（可空）：`[{type:"text"\|"formula"\|"table"\|"image", ...}]` |
-| `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**；**v1.38：`final_answer` 本身畸形时同样置 `null`**——`$` 未闭合、整段只剩转义符、没有可读内容都算畸形，宁可空着也不落垃圾给卡片/复习展示）；前端**不得**自行截断正文伪造 |
+| `short_answer` `shortAnswer` | varchar(200) | | **v1.29 新增**：短答，供卡片/复习正面展示；`solveState=done` 时由服务端从 `final_answer` 抽取首句（**抽不出即 `null`，不猜、不再调模型**；**v1.38：`final_answer` 本身畸形时同样置 `null`**——`$` 未闭合、整段只剩转义符、没有可读内容都算畸形，宁可空着也不落垃圾给卡片/复习展示）；前端**不得**自行截断正文伪造。**v1.40 按题型抽取**：`solveState=done` 时按题面题型取值——**选择**（题面有 ≥2 行 `A.`/`A、`/`(A)` 选项行）→ **只写字母**，升序去重、逗号统一为 `、`（如 `A、C`），字母优先取自答案「选 X / 答案 X」，取不到则用选项原文与答案**整段相等**反查（不做包含匹配）；**填空**（题面含 `____`/`（ ）`/`\underline{}`）→ 取答案段最后一个 `=` 右侧内容，保留 `$...$`；**计算/证明/其它** → 答案段首句（>200 字且含 `=` 时取等号右侧），≤200 字；一律**抽不出即 `null`**（不猜、不截断正文、不调模型）。**历史行不回填**：本规则只作用于新产生的行，库内按旧口径落下的首句保持不变 |
 | `split_confidence` `splitConfidence` | numeric(3,2) | | **只读**（v1.23）：识图阶段该题的模型自评置信度 0~1 两位小数；`null` = 未提供。用于前端提示「识别可能有误」与人工优先核对，**不参与任何自动判定** |
 | `split_bbox` `splitBbox` | jsonb | | **只读**（v1.23）：识图阶段该题在原图上的相对位置 `{x,y,w,h}`（0~1 比例，x/y 为左上角）；`null` = 未提供。可用于框选对话框的初始区域。**必须已被裁剪到 `0~1`**（v1.36）：实现若拿到 `y+h>1` 越界值须 clamp，前端不得收到越界坐标 |
 | `solve_state` `solveState` | varchar(20) | ✓ | `pending`\|`running`\|`done`\|`skipped`\|`failed`\|`invalid`（v1.16 新增：题面经复核确认不足，本题作废、不生成沉淀） |
@@ -401,7 +401,7 @@ ull |
 | `session_id` / `message_id` | bigint NULL | | 关联 |
 | `purpose` `purpose` | varchar(20) | ✓ | `VISION` \| `SPLIT` \| `SOLVE` \| `FOLLOWUP` \| `SEDIMENT` \| `SELFCHECK` \| `KEYWORD` \| `EMBED` |
 | `provider` `provider` | varchar(20) | ✓ | `deepseek` \| `bailian` |
-| `model` `model` | varchar(60) | ✓ | |
+| `model` `model` | varchar(60) | ✓ | 真实模型名；**v1.40 允许非模型值 `PAGE_ACK`**（服务端本地生成的固定开场白，`tokens_in/tokens_out` 恒 0），统计与成本计算必须把它排除在模型调用次数与 token 汇总之外 |
 | `tokens_in` / `tokens_out` `tokensIn`/`tokensOut` | int | | |
 | `cost_cny` `costCny` | numeric(10,4) | | 估算值 |
 | `latency_ms` `latencyMs` | int | | |
@@ -658,6 +658,7 @@ queued → running → done
   - 拆题失败的**兜底不是报错**，而是 `needs_review`（PRD §3.3 可降级）。
   - 服务端在此端点内完成：存盘 → 视觉模型识图 → 拆题 → 建 page + N 条 question（`solveState=pending`）。**不自动求解**。
   - `Idempotency-Key` 命中时 `replayed=true` 且 `status_code=201`。
+    - **shortAnswer 按题型（v1.40）**：见 §3 表 `short_answer` 的题型表——选择题只给字母（多选形如 `A、C`，全角逗号统一为 `、`）、填空给应填内容（最后一个 `=` 右侧）、计算给最终结果、其它取首句；`solveState≠done`、答案闸门判 fail、或按题型抽不出时恒 `null`，前端**不得**自行截断正文伪造。
   - **shortAnswer（v1.37）**：题目摘要新增只读字段，等于 question.short_answer——solveState=done 时是 inalAnswer 的首句（≤200 字），其余状态为 
 ull。用途：会话里的题目卡只显示这一行，不再为了看一眼答案去拉单题详情。
 
@@ -787,6 +788,7 @@ ull。用途：会话里的题目卡只显示这一行，不再为了看一眼�
 { "content": "第二步为什么能直接代入？", "anchors": { "questionId": 31, "stepNo": 2, "quote": "lim" } }
 - 请求字段（v1.32，v1.37 放宽）：`content`（≤4000 字）、`anchors`（可选，追问定位）、`pageId`（可选，把一条**已拆好的页**挂到这条消息上，用于在会话里渲染题目卡；闲聊不传）
   - **`content` 可为空串（v1.37）**：仅当 `pageId` 非空时允许，语义是「**直接解答这一页**」——用户贴完图不该被迫再打一句废话。`content` 为空且 `pageId` 也为空 → `GLEAN-9001`（`details.fields.content`）。空内容消息落库时 `content_md=""`，前端气泡显示「已发送 1 页题目」类占位，不要渲染成空白气泡。
+    - **空 `content` + `pageId` 不调用任何模型（v1.40）**：服务端直接落一条固定开场白并走 SSE——N = 该页 `solve_state <> 'invalid'` 且 `deleted_at IS NULL` 的题数；N>0 → `这一页共 N 题，答案显示在下方题目卡片。`，N=0 → `这一页没识别出题目，可以点『重试』换一张图。`；事件序列**恰为 `meta` → 单个 `delta`（整段一次推完）→ `done`**，`status` 与 `need_clarify` 都不出现；`done.jobId=null`、`done.usage={tokensIn:0,tokensOut:0}`；落库 `message.model="PAGE_ACK"`、`tokens_*=0`、`status=done`。前端遇 `PAGE_ACK` 消息按普通助手气泡渲染，不要因为没有 `status` 事件就卡住 loading。
 - **`pageId` 是双写（v1.33）**：同一次请求产生的 USER 消息与它触发的 ASSISTANT 消息，两行的 `page_id` **相同**。前端无需自己配对，直接按当前消息的 `pageId` 取题即可；`pageId` 校验失败（不存在/非本人 → `GLEAN-2006`，页状态不是 `parsed` → `GLEAN-2009`）必须在 SSE 首字节**之前**返回 JSON
 ```
 - 响应：`text/event-stream`，事件见 §6（`meta.intent` 为 `FOLLOWUP` 或 `CHAT`）
@@ -1561,6 +1563,14 @@ data: {"messageId":401,"usage":{"tokensIn":1200,"tokensOut":380},"jobId":77}
 
 ---
 
+### 收尾冻结（v1.40，2026-11-30）
+
+M1–M4 里程碑全部达成，并逐轮核过代码、库、活体与自跑测试。**冻结声明**：
+
+1. **范围**：68 个端点、22 张表、42 个错误码、`gate_report.rule` 十个取值、`/enums` 与 §4.1 逐字一致（由 `EnumContractTest` 守护）。此后只接受缺陷修复，不再扩功能。
+2. **契约不声明什么**：本契约不声明「答案正确」。闸门只做**形式**检查（置信度、篇幅、方法、错因、可解性、答案唯一性、选项一致性、无解声明、答案格式、答案与正文一致），正确性靠「触发式独立复核 + 人看」。界面上的「全部通过」不得被读成「答案已核对」。
+3. **已知边界（均在文档里裁定为不做或不做本期）**：历史 `short_answer` 不回填；`card.origin=SUGGEST` 不落表（进程内指纹）；学科种子只有 `MATH`/`NETWORK`；复习漏斗暂不改造；单题 CRUD、学科管理页不做；`PAGE_ACK` 不计入模型调用统计。
+4. **改动纪律不变**：仍按 §10 的修订纪律执行；本冻结不降低同步要求。
 ## 9. Mock 约定（前端先行）
 
 - 开关：`VITE_USE_MOCK=true`（`.env.local`）。**默认 `false`**。
@@ -1633,6 +1643,7 @@ mock/
 | v1.37 | 2026-11-29 | **对话即入口的两处补口（所有者验收现场）**：① §5.3 放宽 `content`——`pageId` 非空时允许空串，语义「直接解答这一页」，否则 `GLEAN-9001`；② §5.2 `QuestionSummary` 增只读 `shortAnswer`（= `question.short_answer`，`done` 时为首句 ≤200 字），会话题目卡用它显示答案，不再逐题拉详情。实测背景：贴图后 `canSend = draft.trim().length > 0` 导致「拆好了却发不出去」，且旧工作台的「全部解答」没有随 D-2′ 搬进对话，题卡永远停在 `pending`。本版不含：新增端点/错误码。 |
 | v1.38 | 2026-11-29 | **对话链路两处纠偏（验收现场实测）**：① §5.3 明确「composer 里像题的文本走建页+解答流水线，CHAT 直答只用于闲聊」——实测同一道题 CHAT 直答给 `\frac{1}{2}`（正确答案 3），而走 `POST /api/pages`(text) + `solve` 的正文算对了 3；② §3.7 `gate_report.rule` 增两值 `finalAnswerWellFormed` / `answerBodyConsistency`（确定性、零模型成本），因为实测出现「正文 3 / 最终答案段 `极限值为 \$。` / `final_answer=1` 三处矛盾而四闸全绿」；③ §3.1 `short_answer` 补「`final_answer` 畸形时置 `null`」。**过渡**：本版不动 `/enums` 的 `gateRule`（仍八值），A135 落地时与 `EnumContractTest` 同一次提交改十值。 |
 | v1.39 | 2026-11-29 | **A135 落地：答案闸门与十值口径**：§3.7 两条新规则进实现（`finalAnswerWellFormed` / `answerBodyConsistency`，确定性、零模型成本），`fail` 一律落 `draft` 且 `question.short_answer` 置 `null`；`/api/meta/enums` 的 `gateRule` 由八值改**十值**，§5.9 同口径，`EnumContractTest.parseGateRules` 改为解析「十个取值」（`< 10` / `== 10`），三处同一次提交。 |
+| v1.40 | 2026-11-30 | **收尾冻结版（P1/P2/P3 入契约）**（核实 `docs/backend-todos-038-impl-001.md`，并自跑 `mvnw -B test` = 94 tests / 0 failures / 12 skipped、活体 PAGE_ACK 探针、前端三闸门 typecheck+check:copy+build 全过）：① **§3 表 `short_answer` 改「按题型抽取」**——选择只写字母（多选 `A、C`、整段相等反查）、填空取最后一个 `=` 右侧、计算取结果、其它首句，一律抽不出即 `null`，且**历史行不回填**；② **§5.2 前置一条同义说明**；③ **§5.3 空 `content`+`pageId` 不调模型**——固定开场白、事件恰 `meta→delta→done`、`done.usage={0,0}`、落库 `model=PAGE_ACK`；④ **§3 表 `message.model` 允许 `PAGE_ACK`**，统计与成本必须排除；⑤ **§8 末尾新增「收尾冻结」声明**（68 端点/22 表/42 错误码、闸门不声明答案正确、已知边界清单、修订纪律不变）。**本版不含**：`A137`（P4 是否保留「## 最终答案」段，所有者裁定后端先不改）、历史 `short_answer` 回填、`B57` 学科管理页、学科种子扩到 10 项、单题 CRUD、复习漏斗改造 |
 
 **修订纪律**：
 1. 任何字段/枚举/错误码/事件改动 = 版本号 +0.1，并同步改 B/C 的「依赖契约版本」行。

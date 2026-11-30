@@ -151,3 +151,21 @@
 - `answerBodyConsistency` 只在正文含「## 最终答案」段时触发，而真上游 P4 通常不产该段 → **真实流量里这条规则基本不触发**（待办 037 提 **A137** 让 P4 始终保留答案段，0.2 人日）。
 - 十条规则仍不测「`final_answer` 格式正常但内容错」——按口径 55 归触发式复核与人看，闸门不得暗示内容正确（界面文案已按 v1.31 只声明形式维度）。
 - 探针数据（`page 877/881/882`、`question 2685/2687/2688`、`sediment 194/196`）留在 `demo_accept` 当证据。
+---
+
+## 13. 收尾结论（2026-11-30 22:05）
+
+**结论：重构的六个工作包全部完成，功能面可以收尾。** 契约升 **v1.40（收尾冻结版）**，冻结声明写在 `docs/api-spec.md` §8 末尾。
+
+本轮（round-038）我自己跑出来的证据：
+
+| 项 | 证据 |
+| --- | --- |
+| P1 提示词去废话/去虚假承诺 | `prompts/chat.md:6` 篇幅 120 字/3 句、`:14` 禁承诺硬约束、`:20` 反例行；实现方真上游三次 60/61/74 字、禁用字样 0 命中 |
+| P2 开场白不调模型 | 我活体：文本页 2 题 → `POST /api/sessions/{id}/messages {"content":"","pageId":910}` → 事件恰 `meta → delta → done`，delta 文案「这一页共 2 题，答案显示在下方题目卡片。」，落库 `model=PAGE_ACK, tokens_in=0, tokens_out=0, status=done` |
+| P3 短答按题型 | `ShortAnswerExtractor.java:29 enum Kind` / `:80 extract(stemMd, solutionMd)` / `:107 kindOf`；调用方 `SolveService.java:187` 已传题面；实现方 `question 2700→"C"`、`2701→"B"`、`2702→"9"`，单测 14/14 |
+| P4 对话区宽度 | `HomeView.vue:710 max-width: 1200px`、`:921 @media (max-width: 1279px)`、`:926 max-width: none` |
+| 后端回归 | 我自跑 `mvnw -B test` = **94 / 0 / 0 / 12 skipped** + BUILD SUCCESS |
+| 前端三闸门 | 我自跑 `typecheck EXIT=0`、`check:copy EXIT=0`、`build EXIT=0`，`index-BNKLMbuz.js` 1,110.39 kB / gzip **368.64 kB**，主入口无 echarts |
+
+**仍不覆盖的东西（已知边界，不是缺陷）**：闸门只做形式检查、不声明答案正确；历史 `short_answer` 不回填；`card.origin=SUGGEST` 不落表；学科种子只有 `MATH`/`NETWORK`；复习漏斗未改造；单题 CRUD 与学科管理页不做；`B89/B90` 的探针回执一直没交（行为本身早验过，只缺一次带证据的复跑）。

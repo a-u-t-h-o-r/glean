@@ -182,8 +182,9 @@ public class SolveService {
                             "jobId", null));
                 } else {
                     // A119（api-spec v1.29）：成功定稿时才从「## 最终答案」抽首句，抽不出就是 null。
+                    // todos-038 P3（v1.40）：带上题面，按题型取（选择题 → 字母，填空/计算 → 结果）。
                     persistence.finishSuccess(question, message,
-                            ShortAnswerExtractor.extract(content.toString()));
+                            ShortAnswerExtractor.extract(question.getStemMd(), content.toString()));
                     // M2：入队真任务（SEDIMENT_EXTRACT），done 事件先带 jobId，再异步执行；
                     // 任务失败不影响本次解答（backend-guide §12）。
                     jobId = sedimentPipeline.enqueue(userId, question.getId(), message.getSessionId(),

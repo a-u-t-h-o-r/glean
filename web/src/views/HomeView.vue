@@ -702,9 +702,16 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 24px 0 40px;
+  /* 对话区宽度（agent-todos-038 §4）：1200px 居中，composer 与消息列表同宽。
+     父容器 `.app-main` 自带 24px 左右内边距（1440 下内容区只有 1152），
+     只写 max-width 会被父容器卡住到不了 1200，所以用 translate 居中到内容区中心、
+     并让宽度按视口算，再退回 1279 以下占满。 */
+  width: 1200px;
+  max-width: 1200px;
+  position: relative;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 24px 12px 40px;
 }
 
 .home__head {
@@ -911,9 +918,16 @@ onBeforeUnmount(() => {
   text-align: right;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .home {
+    /* 1024–1279 之间不保留两侧留白（agent-todos-038 §4）：
+       抵掉 .app-main 的水平内边距（24px，≤767 时是 16px） */
+    width: calc(100% + var(--glean-page-pad) * 2);
     max-width: none;
+    position: static;
+    left: auto;
+    transform: none;
+    margin-inline: calc(var(--glean-page-pad) * -1);
     padding: 16px 0 24px;
   }
 
