@@ -44,7 +44,7 @@ class SolvabilityGateTest {
     void solvableTrueOnClaimedInsufficiencyFailsGate() {
         GateService.GateResult result = gateService().evaluate(draft(), null,
                 new SolvabilityResult(true, "题面条件已足够：f(0)=f(1)=-2 与积分为 0 足以构造辅助函数", List.of("罗尔定理"), "$f'(\\xi)=0$"));
-        assertEquals(5, result.report().size(), "应追加第五行");
+        assertEquals(6, result.report().size(), "四常驻 + solvability + finalAnswerWellFormed");
         GateService.GateRule last = result.report().get(4);
         assertEquals("solvability", last.rule());
         assertEquals("fail", last.result());
@@ -56,7 +56,7 @@ class SolvabilityGateTest {
     void solvableFalseKeepsGatePassing() {
         GateService.GateResult result = gateService().evaluate(draft(), null,
                 new SolvabilityResult(false, "题面只给可导性，缺少端点等值，确实不足", List.of("罗尔", "反例"), ""));
-        assertEquals(5, result.report().size());
+        assertEquals(6, result.report().size());
         assertEquals("pass", result.report().get(4).result());
         assertTrue(result.passed(), "题面确实不足时不惩罚模型");
     }
@@ -64,7 +64,7 @@ class SolvabilityGateTest {
     @Test
     void nullSolvabilityKeepsFourRows() {
         GateService.GateResult result = gateService().evaluate(draft(), null, null);
-        assertEquals(4, result.report().size(), "复核未执行时不得追加第五行");
+        assertEquals(5, result.report().size(), "复核未执行时不追加 solvability（常驻四行 + finalAnswerWellFormed）");
         assertTrue(result.passed());
     }
 

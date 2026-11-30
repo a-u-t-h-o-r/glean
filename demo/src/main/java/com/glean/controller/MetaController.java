@@ -48,9 +48,10 @@ public class MetaController {
         ENUMS.put("sedimentStatus", List.of("draft", "pending", "confirmed"));
         ENUMS.put("errorCauseSource", List.of("SYSTEM_GUESS", "USER_EDIT"));
         ENUMS.put("cardRole", List.of("TYPICAL", "DETAIL"));
-        // A130：与 api-spec §3.7 / §5.5 一致 —— 4 条常驻 + 4 条可选（条件不成立时整条不出现）
+        // A130 / A135：与 api-spec §3.7 / §5.9 一致 —— 4 条常驻 + 6 条可选（条件不成立时整条不出现）
         ENUMS.put("gateRule", List.of("confidence", "solutionDepth", "methodPresent", "errorCauseEvidence",
-                "solvability", "answerUniqueness", "answerOptionConsistency", "noSolutionClaim"));
+                "solvability", "answerUniqueness", "answerOptionConsistency", "noSolutionClaim",
+                "finalAnswerWellFormed", "answerBodyConsistency"));
         ENUMS.put("reviewResult", List.of("AGAIN", "HARD", "GOOD", "EASY"));
         ENUMS.put("jobType", List.of("SEDIMENT_EXTRACT", "EMBED_BACKFILL"));
         ENUMS.put("jobStatus", List.of("queued", "running", "done", "failed"));

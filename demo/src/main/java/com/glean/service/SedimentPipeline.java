@@ -184,6 +184,16 @@ public class SedimentPipeline {
         GateService.GateResult gate = gateService.evaluate(draft, followupChain, solvability,
                 question.getStemMd());
         String status = gate.passed() ? "pending" : "draft";
+        // A135（v1.38 §3.1）：答案自身不可信时，short_answer 必须置 null —— 它会被卡片正面/复习直接展示，
+        // 留成 `极限值为 \$` 这类畸形值比留空更糟。规则 fail 一律清空（不只 wellFormed：正文与 final_answer
+        // 打架时，short_answer 取的是正文那句，同样不可信）。
+        if (answerGateFailed(gate)) {
+            questionMapper.update(null, Wrappers.<Question>lambdaUpdate()
+                    .eq(Question::getId, question.getId())
+                    .setSql("short_answer = null"));
+            question.setShortAnswer(null);
+            log.info("short_answer cleared: questionId={} reason=answer gate failed", question.getId());
+        }
         String gateReport = writeJson(gate.report().stream().map(rule -> {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("rule", rule.rule());
@@ -509,6 +519,21 @@ public class SedimentPipeline {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * A135（v1.38）：两条答案规则任一 fail，即视为「答案不可信」。
+     * 只看这两条（不牵连 confidence / solutionDepth 等既有规则），语义上它们专门描述答案本身。
+     */
+    private static boolean answerGateFailed(GateService.GateResult gate) {
+        for (GateService.GateRule rule : gate.report()) {
+            boolean answerRule = "finalAnswerWellFormed".equals(rule.rule())
+                    || "answerBodyConsistency".equals(rule.rule());
+            if (answerRule && "fail".equals(rule.result())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String writeJson(Object value) {

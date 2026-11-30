@@ -46,7 +46,7 @@ class OptionCheckTest {
     void singleChoiceWithTwoAnswersFails() {
         GateService.GateResult result = gateService().evaluate(
                 draft(SINGLE_CHOICE_STEM, SOLVED_BODY, "正确的是 **(C)、(D)**。"), null, null, SINGLE_CHOICE_STEM);
-        GateService.GateRule rule = last(result);
+        GateService.GateRule rule = rule(result, "answerUniqueness");
         assertEquals("answerUniqueness", rule.rule());
         assertEquals("fail", rule.result());
         assertTrue(rule.reason().contains("C、D"), rule.reason());
@@ -60,7 +60,7 @@ class OptionCheckTest {
         GateService.GateResult result = gateService().evaluate(
                 draft(SINGLE_CHOICE_STEM, SOLVED_BODY, "只有 $f'(0)$ 被唯一确定，选 **(B)**。"), null, null,
                 SINGLE_CHOICE_STEM);
-        GateService.GateRule rule = last(result);
+        GateService.GateRule rule = rule(result, "answerUniqueness");
         assertEquals("answerUniqueness", rule.rule());
         assertEquals("pass", rule.result());
         assertTrue(rule.reason().contains("答案唯一：B"), rule.reason());
@@ -72,7 +72,7 @@ class OptionCheckTest {
         GateService.GateResult result = gateService().evaluate(
                 draft("设 $f(x)=x^3-3x$，求 $f'(1)$。", SOLVED_BODY, "$f'(1)=0$"), null, null,
                 "设 $f(x)=x^3-3x$，求 $f'(1)$。");
-        assertEquals(4, result.report().size(), "无选项题不应出现 answerUniqueness 行");
+        // A135（v1.39）：常驻四行 + finalAnswerWellFormed（正文无答案段，answerBodyConsistency 不出现）\n        assertEquals(5, result.report().size(), "无选项题不应出现 answerUniqueness 行");
         assertTrue(result.report().stream().noneMatch(r -> "answerUniqueness".equals(r.rule())));
     }
 
@@ -82,13 +82,14 @@ class OptionCheckTest {
         String stem = "（多选）下列结论正确的有\n(A) 甲．\n(B) 乙．\n(C) 丙．\n(D) 丁．";
         GateService.GateResult result = gateService().evaluate(
                 draft(stem, SOLVED_BODY, "正确的是 **(A)、(C)**。"), null, null, stem);
-        GateService.GateRule rule = last(result);
+        GateService.GateRule rule = rule(result, "answerUniqueness");
         assertEquals("answerUniqueness", rule.rule());
         assertEquals("pass", rule.result());
         assertTrue(rule.reason().contains("多选信号"), rule.reason());
     }
 
-    private static GateService.GateRule last(GateService.GateResult result) {
-        return result.report().get(result.report().size() - 1);
+    /** A135 之后行数变多：按规则名取行，不再依赖「最后一行」。 */
+    private static GateService.GateRule rule(GateService.GateResult result, String name) {
+        return result.report().stream().filter(r -> name.equals(r.rule())).findFirst().orElse(null);
     }
 }

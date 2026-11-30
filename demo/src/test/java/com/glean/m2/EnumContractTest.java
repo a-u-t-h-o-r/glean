@@ -29,8 +29,8 @@ import com.glean.service.SubjectOptionService;
  * <p>做法：直接从 {@code docs/api-spec.md} 的 §4.1 表格解析期望集合，再与控制器输出逐一比对；
  * 契约文件读不到（例如 CI 没挂 {@code docs/}）时**跳过而不是失败**。</p>
  *
- * <p>{@code gateRule} 不在 §4.1 表格里（它在 §3.7 的 {@code gate_report} 行与 §5.5 的说明里给出八值），
- * 因此单独从「八个取值」那句解析，见 {@link #parseGateRules(List)}。</p>
+ * <p>{@code gateRule} 不在 §4.1 表格里（它在 §3.7 的 {@code gate_report} 行与 §5.9 的说明里给出十值），
+ * 因此单独从「十个取值」那句解析，见 {@link #parseGateRules(List)}。</p>
  */
 class EnumContractTest {
 
@@ -118,27 +118,27 @@ class EnumContractTest {
         return expected;
     }
 
-    /** §3.7 的 `gate_report.rule` 八值：常驻 4 + 可选 4。 */
+    /** §3.7 的 `gate_report.rule` 十值：常驻 4 + 可选 6（v1.38 增 `finalAnswerWellFormed` / `answerBodyConsistency`）。 */
     private static List<String> parseGateRules(List<String> lines) {
         for (String line : lines) {
-            if (!line.contains("八个取值")) {
+            if (!line.contains("十个取值")) {
                 continue;
             }
-            int start = line.indexOf("八个取值");
+            int start = line.indexOf("十个取值");
             String tail = line.substring(start);
             List<String> values = new ArrayList<>();
             Matcher token = BACKTICKED.matcher(tail);
-            while (token.find() && values.size() < 8) {
+            while (token.find() && values.size() < 10) {
                 String value = token.group(1).trim();
                 if (LITERAL.matcher(value).matches()) {
                     values.add(value);
                 }
             }
-            if (values.size() == 8) {
+            if (values.size() == 10) {
                 return dedupe(values);
             }
         }
-        throw new IllegalStateException("api-spec.md 里没找到 gate_report.rule 的「八个取值」说明");
+        throw new IllegalStateException("api-spec.md 里没找到 gate_report.rule 的「十个取值」说明");
     }
 
     private static void assumeParsed(Map<String, List<String>> expected) {

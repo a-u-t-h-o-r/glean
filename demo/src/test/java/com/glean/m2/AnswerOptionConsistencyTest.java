@@ -74,6 +74,6 @@ class AnswerOptionConsistencyTest {
         GateService.GateResult result = gateService().evaluate(
                 draft(BODY, "故选 **C**"), null, null, STEM);
         assertEquals(null, rule(result, "answerOptionConsistency"), "无法核对时不应出现该行");
-        assertEquals(4, result.report().size(), "其余四行不变");
+        // A135（v1.39）：常驻四行 + finalAnswerWellFormed（本用例正文无答案段，故 answerBodyConsistency 不出现）\n        assertEquals(5, result.report().size(), "四常驻 + finalAnswerWellFormed，answerOptionConsistency 不出现");
     }
 }

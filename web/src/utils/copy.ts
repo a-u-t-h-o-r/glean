@@ -89,13 +89,21 @@ export const COPY = {
     attachTextHint: '纯文本建页：没有图也能拆题。上限 4000 字。',
     attachTextPlaceholder: '把题目文字贴在这里，可以一次贴多道',
     attachSubmit: '开始拆题',
-    chatImageHint: '图片仍走工作台：拆完逐题解，结果在那里看。',
+    chatImageHint: '图片会先拆成题，再挂到这条消息上逐题解答。',
     chatPageTitle: '这一页的题',
     chatPageEmpty: '这一页没有可显示的题。',
     chatPageFailed: '这一页的题目没取到。',
     chatPageAttach: '这页会挂在这条消息上',
     chatPageDetach: '不挂这页',
     streamStopped: '已停止',
+    /** A136：判定「像题」后自动建页解答时，气泡上方那行提示 */
+    autoRoutePrefix: '已按题目解答 · 第',
+    autoRouteSuffix: '页',
+    autoRouteFallback: '改成直接聊天回答',
+    emptyUserContent: '（这段内容已作为题目建页）',
+    /** B98：卡片上 done 行的答案前缀 */
+    answerPrefix: '答案：',
+    cardRetry: '重试',
   },
 
   auth: {

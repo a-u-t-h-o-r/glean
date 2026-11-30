@@ -33,7 +33,8 @@ class NoSolutionClaimTest {
     }
 
     private static SedimentDraft draft(String solution) {
-        return new SedimentDraft(STEM, solution, "见解析",
+        // A135：答案段与 final_answer 必须一致，否则 answerBodyConsistency 会拦下这条「干净」样本
+        return new SedimentDraft(STEM, solution, "取 $F(x)=f(x)-x$，由罗尔定理得证",
                 "构造辅助函数", "忘记验证端点", "", List.of("罗尔定理"),
                 new BigDecimal("0.90"), Boolean.FALSE);
     }
@@ -59,7 +60,8 @@ class NoSolutionClaimTest {
     void cleanConclusionHasNoRow() {
         GateService.GateResult result = gateService().evaluate(draft(CLEAN_BODY), null, null, STEM);
         assertNull(rule(result, "noSolutionClaim"));
-        assertEquals(4, result.report().size(), "普通题仍是四行");
+        // A135（v1.39）：常驻四行 + 两条答案规则（本用例正文含「## 最终答案」段），且无 noSolutionClaim
+        assertEquals(6, result.report().size(), "四常驻 + finalAnswerWellFormed + answerBodyConsistency");
         assertTrue(result.passed());
     }
 

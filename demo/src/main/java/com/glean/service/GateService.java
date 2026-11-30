@@ -99,6 +99,9 @@ public class GateService {
         appendAnswerUniqueness(report, draft, questionMd);
         appendAnswerOptionConsistency(report, draft, questionMd);
         appendNoSolutionClaim(report, draft);
+        // A135（v1.38）：答案自身的形态与一致性 —— 这两条拦的是「正文算对、答案段写坏、final_answer 又是第三个数」
+        appendFinalAnswerWellFormed(report, draft);
+        appendAnswerBodyConsistency(report, draft);
 
         boolean passed = report.stream().allMatch(rule -> "pass".equals(rule.result()));
         return new GateResult(passed, report);
@@ -383,6 +386,126 @@ public class GateService {
             }
         }
         // 结论段干净时不加这一行：闸门只承担「发现问题」，不承担「证明没问题」的噪音
+    }
+
+    // ————————————————————— A135（v1.38）：答案形态与正文一致性 —————————————————————
+
+    /** 答案段标题（与 ShortAnswerExtractor 保持一致）。 */
+    private static final String ANSWER_SECTION = "## 最终答案";
+
+    private static final AtomicLong ANSWER_BODY_SKIPPED = new AtomicLong();
+
+    /**
+     * A135-1：`final_answer` 形态自检。三种畸形都判 fail —— 空、`$` 未闭合、去标记后没有可读字符。
+     * 实测背景：一道题正文算出 3，答案段落成 `极限值为 \$。`，`final_answer` 落成 `1`，四条常驻闸门全绿。
+     */
+    private void appendFinalAnswerWellFormed(List<GateRule> report, SedimentDraft draft) {
+        if (!ruleEnabled("finalAnswerWellFormed")) {
+            return;
+        }
+        String raw = draft.finalAnswer() == null ? "" : draft.finalAnswer().trim();
+        if (raw.isEmpty()) {
+            report.add(new GateRule("finalAnswerWellFormed", "fail", "最终答案为空"));
+            return;
+        }
+        long dollars = raw.chars().filter(c -> c == '$').count();
+        if (dollars % 2 != 0) {
+            report.add(new GateRule("finalAnswerWellFormed", "fail",
+                    "最终答案的 $ 未闭合（共 " + dollars + " 个），疑似畸形公式：" + shorten(raw)));
+            return;
+        }
+        String readable = normalizeAnswer(raw);
+        if (readable.isEmpty()) {
+            report.add(new GateRule("finalAnswerWellFormed", "fail",
+                    "最终答案去掉 $ / \\ / 空白后没有可读内容：" + shorten(raw)));
+            return;
+        }
+        report.add(new GateRule("finalAnswerWellFormed", "pass", "最终答案格式正常：" + shorten(raw)));
+    }
+
+    /**
+     * A135-2：`final_answer` 与正文「## 最终答案」段的可读文本比对（两边同一套归一化）。
+     * 正文没有该段时**整条不出现**（无从比对，不制造噪音）；正文段比对为空的也跳过。
+     */
+    private void appendAnswerBodyConsistency(List<GateRule> report, SedimentDraft draft) {
+        if (!ruleEnabled("answerBodyConsistency")) {
+            return;
+        }
+        String section = answerSection(draft.solutionMd());
+        if (section == null) {
+            skipAnswerBody("正文里没有最终答案段");
+            return;
+        }
+        String body = normalizeAnswer(section);
+        String finalAnswer = normalizeAnswer(draft.finalAnswer());
+        if (body.isEmpty() || finalAnswer.isEmpty()) {
+            skipAnswerBody("答案段或 final_answer 归一化后为空");
+            return;
+        }
+        if (body.equals(finalAnswer)) {
+            report.add(new GateRule("answerBodyConsistency", "pass",
+                    "正文答案段与 final_answer 一致：" + shorten(section)));
+            return;
+        }
+        report.add(new GateRule("answerBodyConsistency", "fail",
+                "正文答案段写「" + shorten(section) + "」，而 final_answer 是「" + shorten(draft.finalAnswer())
+                        + "」，两者不一致"));
+    }
+
+    private static void skipAnswerBody(String reason) {
+        long total = ANSWER_BODY_SKIPPED.incrementAndGet();
+        log.info("gate rule skipped: answerBodyConsistency reason={} skippedTotal={}", reason, total);
+    }
+
+    /** 取最后一个「## 最终答案」段（含标题行之后的内容）；找不到返回 null。 */
+    private static String answerSection(String solutionMd) {
+        if (solutionMd == null || solutionMd.isBlank()) {
+            return null;
+        }
+        int idx = solutionMd.lastIndexOf(ANSWER_SECTION);
+        if (idx < 0) {
+            return null;
+        }
+        String tail = solutionMd.substring(idx + ANSWER_SECTION.length());
+        int next = tail.indexOf("\n## ");
+        if (next >= 0) {
+            tail = tail.substring(0, next);
+        }
+        return tail;
+    }
+
+    /**
+     * 归一化（两条规则共用，口径见 api-spec v1.38 §3.7）：
+     * 去首部「答：/答案：/最终答案：/最终答案：」、去 Markdown 行首标记、去 `$` 与反斜杠、
+     * 全角数字转半角、压掉所有空白、去掉句末标点。
+     * 说明：`1/2` 与 `\frac{1}{2}` **不要求**等价（只比纯数字/纯文本形态）。
+     */
+    private static String normalizeAnswer(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw;
+        text = text.replaceFirst("^\\s*(?:最终答案|答案|答)\\s*[:：]", "");
+        text = text.replaceAll("(?m)^\\s*[#>*\\-]+\\s*", " ");
+        text = text.replace("$", "").replace("\\", "");
+        text = toHalfWidthDigits(text);
+        text = text.replaceAll("\\s+", "");
+        text = text.replaceAll("[。．.；;，,、：:]+$", "");
+        return text.trim();
+    }
+
+    /** 全角数字（０-９）转半角。 */
+    private static String toHalfWidthDigits(String text) {
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= '\uFF10' && c <= '\uFF19') {
+                sb.append((char) ('0' + (c - '\uFF10')));
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** 口径 69：单条规则可单独关闭（`glean.gate.rules.<rule>=false`，缺省启用）。 */

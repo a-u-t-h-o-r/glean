@@ -5,7 +5,11 @@ import { ElMessage } from 'element-plus'
 import MarkdownView from '@/components/MarkdownView.vue'
 import AnswerIndexCard from '@/components/AnswerIndexCard.vue'
 import MessagePageCard from '@/components/MessagePageCard.vue'
-import { streamMessage } from '@/api/questions'
+import { listQuestions, streamMessage } from '@/api/questions'
+import { createPage } from '@/api/pages'
+import { newIdempotencyKey } from '@/api/request'
+import { useSolveQueue } from '@/composables/useSolveQueue'
+import { looksLikeProblem } from '@/utils/problem-detect'
 import { createSession, listMessages, listSessions, type SessionSummary } from '@/api/sessions'
 import { ApiError } from '@/api/request'
 import type { SessionMessage } from '@/api/types'
@@ -64,8 +68,9 @@ let abort: AbortController | null = null
 
 const draftLength = computed(() => draft.value.length)
 const draftTooLong = computed(() => draftLength.value > TEXT_LIMIT)
+// B98（035 §5.1）：贴图/贴题拆完之后不写字也要能发 —— 有挂页就够了
 const canSend = computed(
-  () => draft.value.trim().length > 0 && !draftTooLong.value && !sending.value,
+  () => (draft.value.trim().length > 0 || attachedPageId.value !== null) && !draftTooLong.value && !sending.value,
 )
 
 const hasMessages = computed(() => messages.value.length > 0)
@@ -244,15 +249,123 @@ async function startNewSession(): Promise<void> {
   draft.value = ''
 }
 
+const AUTO_ROUTED_KEY = 'glean.autoRoutedPages'
+
+function readAutoRouted(): Record<string, string> {
+  try {
+    const raw = sessionStorage.getItem(AUTO_ROUTED_KEY)
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * A136（036 §2）：判定「像不像一道题」——像题就「建页 → 空 content + pageId」，
+ * 不像题就是普通闲聊直答。阈值与误判成本写在 utils/problem-detect.ts 的注释里。
+ *
+ * 这里存 pageId → 原始草稿：气泡上的「改成直接聊天回答」要靠它把原话重发一次；
+ * 放 sessionStorage 是为了刷新后按钮仍然可用（不落库、不上传）。
+ */
+const autoRouted = ref<Record<string, string>>(readAutoRouted())
+
+function markAutoRouted(pageId: number, text: string): void {
+  autoRouted.value = { ...autoRouted.value, [String(pageId)]: text }
+  try {
+    sessionStorage.setItem(AUTO_ROUTED_KEY, JSON.stringify(autoRouted.value))
+  } catch {
+    // 隐私模式下 sessionStorage 可能不可写：内存里的值够用，不阻断发送
+  }
+}
+
+function autoRouteText(pageId: number | null | undefined): string | null {
+  if (pageId === null || pageId === undefined) return null
+  return autoRouted.value[String(pageId)] ?? null
+}
+
+/** 卡片刷新令牌：每解完一题递增一次，MessagePageCard 据此绕缓存重拉 */
+const pageRefresh = ref<Record<number, number>>({})
+
+function bumpPage(pageId: number): void {
+  pageRefresh.value = { ...pageRefresh.value, [pageId]: (pageRefresh.value[pageId] ?? 0) + 1 }
+}
+
+/**
+ * B98（035 §5）：消息 done 之后把这一页还没解的题串行跑完。
+ * 复用 useSolveQueue（并发 1 / 3003 退避 / 跳过 invalid 都在里面），
+ * 但**不渲染 delta**——所有者要的是答案那一行，不是再看一遍推导。
+ */
+async function autoSolvePage(pageId: number): Promise<void> {
+  try {
+    const result = await listQuestions({ pageId, page: 1, size: 20 })
+    const queue = useSolveQueue()
+    queue.load(result.items)
+    const todo = queue.items.value.filter((item) => item.state === 'pending' || item.state === 'failed')
+    if (todo.length === 0) {
+      bumpPage(pageId)
+      return
+    }
+    // 逐题落定时刷新卡片状态（轮询状态串，不依赖 delta）
+    const snapshot = (): string => queue.items.value.map((item) => item.questionId + ':' + item.state).join(',')
+    let last = snapshot()
+    const timer = window.setInterval(() => {
+      const next = snapshot()
+      if (next !== last) {
+        last = next
+        bumpPage(pageId)
+      }
+    }, 800)
+    try {
+      await queue.run()
+    } finally {
+      window.clearInterval(timer)
+      bumpPage(pageId)
+    }
+  } catch {
+    // 自动解答失败不影响消息本身：卡片上会显示失败态与「重试」
+  }
+}
+
+/** 只重跑某一题（035 §5 判据 5） */
+async function retryOneQuestion(pageId: number | null | undefined, questionId: number): Promise<void> {
+  if (pageId === null || pageId === undefined) return
+  try {
+    const result = await listQuestions({ pageId, page: 1, size: 20 })
+    const target = result.items.filter((item) => item.id === questionId)
+    if (target.length === 0) return
+    const queue = useSolveQueue()
+    queue.load(target)
+    await queue.run()
+  } catch {
+    // 失败态由卡片显示，这里不再叠加提示
+  } finally {
+    bumpPage(pageId)
+  }
+}
+
+/** 误判兜底：把这段文字改发成普通聊天消息（不再建页，也不回收已建的页） */
+function routeAsChat(pageId: number | null | undefined): void {
+  const text = autoRouteText(pageId)
+  if (!text) return
+  void dispatch(text, true)
+}
+
 async function send(): Promise<void> {
-  const content = draft.value.trim()
-  if (!content || draftTooLong.value || sending.value) return
+  await dispatch(draft.value, false)
+}
+
+async function dispatch(rawText: string, forceChat: boolean): Promise<void> {
+  const content = rawText.trim()
+  // 判据：有字或有挂页就能发（B98）；两者都没有直接退出
+  if ((content.length === 0 && attachedPageId.value === null) || draftTooLong.value || sending.value) return
 
   sending.value = true
   sendError.value = null
   clarifyText.value = null
   streamText.value = ''
   draft.value = ''
+
+  let sentPageId: number | null = null
 
   try {
     if (activeSessionId.value === null) {
@@ -263,10 +376,28 @@ async function send(): Promise<void> {
     }
     const sessionId = activeSessionId.value
 
+    let pageId = attachedPageId.value
+    let autoRoutedNow = false
+    // A136：判定像题就先建页（纯文本、PASTE），再用「空 content + pageId」发消息（A133 语义）
+    if (pageId === null && !forceChat && looksLikeProblem(content)) {
+      const page = await createPage({ text: content }, newIdempotencyKey())
+      pageId = page.pageId
+      autoRoutedNow = true
+      markAutoRouted(pageId, content)
+    }
+    sentPageId = pageId
+
+    const body =
+      pageId === null
+        ? { content }
+        : autoRoutedNow
+          ? { content: '', pageId }
+          : { content, pageId }
+
     abort = new AbortController()
     await streamMessage(
       sessionId,
-      attachedPageId.value === null ? { content } : { content, pageId: attachedPageId.value },
+      body,
       {
         onDelta: (payload) => {
           streamText.value += payload.text ?? ''
@@ -298,6 +429,8 @@ async function send(): Promise<void> {
       await loadSessions()
       await scrollToBottom()
     }
+    // 消息落定后开始自动解答（带 pageId 才有意义）
+    if (sentPageId !== null) void autoSolvePage(sentPageId)
   }
 }
 
@@ -363,6 +496,19 @@ onBeforeUnmount(() => {
             {{ item.role === 'USER' ? COPY.home.chatYou : COPY.home.chatAssistant }}
           </p>
           <template v-if="item.role === 'ASSISTANT'">
+            <!-- A136：判定像题后自动建页解答，气泡上方明示 + 给误判兜底 -->
+            <div v-if="autoRouteText(item.pageId)" class="bubble__auto-route">
+              <span>{{ COPY.home.autoRoutePrefix }} {{ item.pageId }} {{ COPY.home.autoRouteSuffix }}</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                class="bubble__auto-route-fallback"
+                @click="routeAsChat(item.pageId)"
+              >
+                {{ COPY.home.autoRouteFallback }}
+              </el-button>
+            </div>
             <AnswerIndexCard
               v-if="item.status !== 'streaming'"
               :source="item.contentMd ?? ''"
@@ -374,9 +520,16 @@ onBeforeUnmount(() => {
               :section-key="item.id"
             />
             <!-- 挂页的消息在正文下方渲染题目卡；没有 pageId 就完全不占位 -->
-            <MessagePageCard v-if="item.pageId" :page-id="item.pageId" />
+            <MessagePageCard
+              v-if="item.pageId"
+              :page-id="item.pageId"
+              :refresh-key="pageRefresh[item.pageId] ?? 0"
+              @retry="(questionId) => retryOneQuestion(item.pageId, questionId)"
+            />
           </template>
-          <p v-else class="bubble__text">{{ item.contentMd }}</p>
+          <p v-else class="bubble__text">
+            {{ item.contentMd || autoRouteText(item.pageId) || COPY.home.emptyUserContent }}
+          </p>
         </article>
 
         <article v-if="sending" class="bubble bubble--assistant">

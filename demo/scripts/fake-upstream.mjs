@@ -69,7 +69,10 @@ const SEDIMENT_JSON = JSON.stringify({
     '令 $t=\\sin x$，则当 $x\\to 0$ 时 $t\\to 0$，原式化为 $\\lim_{t\\to 0}\\frac{t}{x}$；' +
     '由 $\\sin x\\sim x$ 可知 $t\\sim x$，故 $\\lim_{x\\to 0}\\frac{\\sin x}{x}=1$。' +
     '若改为 $\\sin 3x$，只需在指数位置乘以 3 再除以 3，得到极限为 3。' +
-    '最后验算：用洛必达对 $\\frac{\\sin x}{x}$ 上下求导，得 $\\frac{\\cos x}{1}\\to 1$，与重要极限结论一致。',
+    '最后验算：用洛必达对 $\\frac{\\sin x}{x}$ 上下求导，得 $\\frac{\\cos x}{1}\\to 1$，与重要极限结论一致。' +
+    // A135：FAKE_ANSWER_SECTION_MISMATCH=1 复现实测缺陷 —— 正文算出 3、答案段落成畸形 LaTeX，
+    // 而 finalAnswer 仍是 1；此时 answerBodyConsistency 必须 fail（沉淀落 draft、short_answer 清空）
+    (process.env.FAKE_ANSWER_SECTION_MISMATCH === '1' ? '\n\n## 最终答案\n\n极限值为 \\$。' : ''),
   // A68：FAKE_OPTION_DOUBLE=1 时沉淀答案也给两个字母，让 answerUniqueness=fail（选项唯一性）
   // A76：FAKE_ANSWER_MISMATCH=1 时答案字母与原文不符（抄的是 B 的原文却选 C），供 answerOptionConsistency 走 fail 路径
   finalAnswer: process.env.FAKE_OPTION_DOUBLE === '1'

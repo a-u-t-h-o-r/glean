@@ -4,18 +4,24 @@ import { listQuestions } from '@/api/questions'
 import { useSubjects } from '@/composables/useSubjects'
 import { COPY } from '@/utils/copy'
 import { summaryOf } from '@/utils/plain-math'
+import { renderMarkdown } from '@/utils/markdown'
 import type { Question } from '@/api/types'
 
 /**
- * 消息内题目卡（B92 / 原 B59，api-spec §5.3）。
+ * 消息内题目卡（B92 / B98，api-spec §5.3 v1.33 + §5.2 v1.37）。
  *
  * 数据源是 `GET /api/questions?pageId=`，不是 `GET /api/pages/{id}`：
- * 这里只需要「这一页有哪些题、各自解到哪一步」，题目列表接口正好够用，
+ * 这里只需要「这一页有哪些题、各自解到哪一步、答案是什么」，题目列表接口正好够用，
  * 也避免为了卡片去拉整页（含 detectNote 之类用不上的字段）。
+ *
+ * B98：`done` 的行直接显示 `shortAnswer`（v1.37 只读字段），
+ * 用户不用点进详情就能看到答案；`failed` 的行给一个「重试」，由父组件只重跑这一题。
  *
  * 不拿 pageId 猜题号、不配对 USER/ASSISTANT 两行（契约 §5.3 v1.33 双写同值）。
  */
-const props = defineProps<{ pageId: number }>()
+const props = withDefaults(defineProps<{ pageId: number; refreshKey?: number }>(), { refreshKey: 0 })
+
+const emit = defineEmits<{ retry: [questionId: number] }>()
 
 const { labelOrNull, load: loadSubjects } = useSubjects()
 
@@ -43,6 +49,18 @@ function stateLabel(state: Question['solveState']): string {
 
 function stemPreview(stemMd: string): string {
   return summaryOf(stemMd, 48)
+}
+
+/** 答案只显示已解完且有值的那一行；没有 shortAnswer 就退回「已完成」 */
+function answerText(item: Question): string {
+  if (!item.shortAnswer) return ''
+  return `${COPY.home.answerPrefix}${item.shortAnswer}`
+}
+
+/** 答案里的公式要渲染（后端会下发 $…$ 形式的 TeX），走与详情页同一条管线 */
+function answerHtml(item: Question): string {
+  if (!item.shortAnswer) return ''
+  return renderMarkdown(item.shortAnswer)
 }
 
 async function load(force = false): Promise<void> {
@@ -75,6 +93,12 @@ watch(
   () => props.pageId,
   () => void load(),
 )
+
+// 自动解答（B98）在父组件里跑，每题解完会递增 refreshKey —— 这里强制重拉，绕过缓存
+watch(
+  () => props.refreshKey,
+  () => void load(true),
+)
 </script>
 
 <template>
@@ -96,6 +120,21 @@ watch(
         </el-tag>
         <span class="page-card__stem">{{ stemPreview(item.stemMd) }}</span>
         <span class="page-card__state">{{ stateLabel(item.solveState) }}</span>
+        <span v-if="answerText(item)" class="page-card__answer" :title="answerText(item)">
+          <span class="page-card__answer-prefix">{{ COPY.home.answerPrefix }}</span>
+          <!-- eslint-disable-next-line vue/no-v-html -- 与 MarkdownView 同一条管线，KaTeX 输出 -->
+          <span class="page-card__answer-body" v-html="answerHtml(item)" />
+        </span>
+        <el-button
+          v-if="item.solveState === 'failed'"
+          link
+          type="primary"
+          size="small"
+          class="page-card__retry"
+          @click="emit('retry', item.id)"
+        >
+          {{ COPY.home.cardRetry }}
+        </el-button>
         <router-link :to="`/questions/${item.id}`" class="page-card__link">{{ COPY.home.openQuestion }}</router-link>
       </li>
     </ul>
@@ -146,7 +185,7 @@ watch(
 
 .page-card__row {
   display: grid;
-  grid-template-columns: 36px auto minmax(0, 1fr) 64px 48px;
+  grid-template-columns: 36px auto minmax(0, 1fr) 64px minmax(0, 220px) auto 48px;
   align-items: center;
   gap: 8px;
   font-size: 13px;
@@ -168,6 +207,27 @@ watch(
   font-size: 12px;
 }
 
+.page-card__answer-body :deep(p) {
+  margin: 0;
+  display: inline;
+}
+
+.page-card__answer-body :deep(.katex-mathml) {
+  display: none;
+}
+
+.page-card__answer-body :deep(.katex) {
+  font-size: 0.95em;
+}
+
+.page-card__answer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-color-success);
+  font-size: 12px;
+}
+
 .page-card__link {
   color: var(--el-color-primary);
   text-decoration: none;
@@ -181,11 +241,17 @@ watch(
 @media (max-width: 767px) {
   .page-card__row {
     grid-template-columns: 32px auto minmax(0, 1fr);
+    row-gap: 2px;
   }
 
   .page-card__state,
   .page-card__link {
     display: none;
+  }
+
+  .page-card__answer {
+    grid-column: 3 / -1;
+    font-size: 12px;
   }
 }
 </style>

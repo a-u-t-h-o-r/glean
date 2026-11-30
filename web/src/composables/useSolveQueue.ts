@@ -3,10 +3,23 @@ import { retryQuestion, streamSolve } from '@/api/questions'
 import { pollJob } from '@/api/jobs'
 import { ApiError } from '@/api/request'
 import { COPY } from '@/utils/copy'
-import type { PageQuestion, SolveStage, SubjectCode } from '@/api/types'
+import type { SolveStage, SolveState, SubjectCode } from '@/api/types'
 
 /** api-spec §9 / frontend-guide §9 的队列状态机 */
 export type QueuePhase = 'idle' | 'running' | 'paused' | 'done'
+
+/**
+ * 队列只关心这几列：它不渲染题面细节，也不碰 bbox/置信度。
+ * 收窄到这个形状后，GET /api/pages 的 questions 与 GET /api/questions 的 items 都能直接喂进来
+ * （两者共用 PageQuestion/Question 两个 DTO，字段是超集）。
+ */
+export interface QueueQuestion {
+  id: number
+  orderIndex: number
+  subject: SubjectCode
+  stemMd: string
+  solveState: SolveState
+}
 export type QuestionQueueState =
   | 'pending'
   | 'running'
@@ -116,7 +129,7 @@ export function useSolveQueue() {
     }
   }
 
-  function load(questions: PageQuestion[]): void {
+  function load(questions: QueueQuestion[]): void {
     stopQueue()
     items.value = [...questions]
       .sort((a, b) => a.orderIndex - b.orderIndex)

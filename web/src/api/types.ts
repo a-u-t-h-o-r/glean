@@ -128,6 +128,11 @@ export interface PageQuestion {
   /** v1.23 只读：该题在原图上的相对位置（0~1 比例，x/y 为左上角），null = 未提供 */
   splitBbox: SplitBbox | null
   solveState: SolveState
+  /**
+   * v1.37 只读（A134）：解答完成时的首句（≤200 字），未完成/未解答为 null。
+   * 用途只有一个——消息内题目卡直接显示答案，避免为了看一行答案逐题拉详情。
+   */
+  shortAnswer: string | null
 }
 
 export interface PageDetail {
@@ -160,6 +165,8 @@ export interface Question {
   createSource: QuestionSource
   mergedFrom: number[] | null
   createdAt: string
+  /** v1.37 只读（A134）：与 PageQuestion.shortAnswer 同源，solveState 为 done 时才有值 */
+  shortAnswer: string | null
 }
 
 /* ===== §3.7 会话消息（api-spec §5.3 GET /api/sessions/{sessionId}/messages） ===== */
