@@ -11,11 +11,12 @@
 | 你想做什么 | 读什么 |
 |---|---|
 | 知道产品要做什么、不做什么 | `PRD-产品功能蓝图.md`（当前 **v1.1**） |
-| 写接口 / 调接口 | `docs/api-spec.md`（当前 **v1.25**，唯一契约源） |
-| 知道后端怎么实现 | `docs/backend-guide.md`（依赖 api-spec v1.25） |
-| 知道前端怎么实现 | `docs/frontend-guide.md`（依赖 api-spec v1.25） |
+| 写接口 / 调接口 | `docs/api-spec.md`（当前 **v1.40** 收尾冻结版，唯一契约源） |
+| 知道后端怎么实现 | `docs/backend-guide.md`（依赖 api-spec v1.40） |
+| 知道前端怎么实现 | `docs/frontend-guide.md`（依赖 api-spec v1.40） |
 | 知道下一步做什么、谁做 | `docs/refactor-consolidated-001.md`（本批总表） |
 | 找历史决策/取证过程 | `docs/archive/`（见 `archive/README.md`） |
+| 看逐轮派单与验收回执 | `docs/agent-todos-*.md` / `docs/backend-todos-*.md` / `docs/*-impl-*.md` —— **过程记录**，只反映当时状态，不作现状依据 |
 
 ---
 
