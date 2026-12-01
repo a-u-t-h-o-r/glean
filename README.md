@@ -10,6 +10,16 @@
 
 面向自学者与备考者（单用户到十人规模）。前后端分离，全部跑在本机或一台 2C4G 云主机上。
 
+## 界面
+
+| 对话式主页（贴题即解答，答案直接显示在题目卡右侧） | 沉淀详情（闸门逐条给判据） |
+| --- | --- |
+| ![conversation](docs/assets/screenshots/01-conversation.png) | ![gate report](docs/assets/screenshots/02-gate-report.png) |
+
+管理台（全站用量、按用途分布、成本估算）：
+
+![admin](docs/assets/screenshots/03-admin-dashboard.png)
+
 ---
 
 ## 1. 能做什么
