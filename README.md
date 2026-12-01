@@ -21,7 +21,22 @@
 
 ---
 
-## 2. 架构
+## 2. 界面一览
+
+四张图都是真机拍摄（本地 8080 + 真模型，非 Mock；`docs/assets/`）。
+
+| 对话页 | 题目详情 |
+| --- | --- |
+| ![对话页](docs/assets/shot-01-chat.png) | ![题目详情](docs/assets/shot-02-question.png) |
+| 贴一段题面就走流水线：建页 → 拆题 → 逐题解答，卡片上直接给答案 | 解答正文落库、公式按 TeX 渲染，可继续追问 |
+
+| 沉淀详情（闸门检查） | 管理台（流量与计费） |
+| --- | --- |
+| ![沉淀详情](docs/assets/shot-03-gate.png) | ![管理台](docs/assets/shot-04-admin.png) |
+| 十条闸门逐条给出结论与理由，不过闸门就落 `draft` 等人看 | ECharts 按用途/按日聚合调用量、token 与估算成本；ECharts 只进 `/admin` chunk |
+
+---
+## 3. 架构
 
 ```
 ┌─────────────┐   REST + SSE    ┌──────────────────────────────┐
@@ -50,7 +65,7 @@
 
 ---
 
-## 3. 技术栈
+## 4. 技术栈
 
 | 层 | 选型 |
 | --- | --- |
@@ -63,7 +78,7 @@
 
 ---
 
-## 4. 目录
+## 5. 目录
 
 ```
 demo/                      后端（Maven wrapper 自带）
@@ -87,7 +102,7 @@ docs/                      契约、手册、待办、进度快照（见 §7）
 
 ---
 
-## 5. 快速开始
+## 6. 快速开始
 
 前置：JDK 21、Node 20+、Docker。
 
@@ -115,7 +130,7 @@ npm run dev                          # http://localhost:5173
 
 ---
 
-## 6. 质量与验收
+## 7. 质量与验收
 
 ```powershell
 cd demo; .\mvnw.cmd -B test      # 94 tests / 0 failures / 12 skipped
@@ -130,7 +145,7 @@ cd web;  npm run typecheck; npm run check:copy; npm run build
 
 ---
 
-## 7. 文档
+## 8. 文档
 
 | 文档 | 作用 |
 | --- | --- |
@@ -144,7 +159,7 @@ cd web;  npm run typecheck; npm run check:copy; npm run build
 
 ---
 
-## 8. 已知边界（诚实清单）
+## 9. 已知边界（诚实清单）
 
 - 闸门只保证**形式**：答案对不对由「触发式独立复核 + 人看」兜底，界面上的「全部通过」不等于「答案已核对」。
 - 历史 `short_answer` 不回填；`card.origin=SUGGEST` 是进程内指纹（重启降级为 `MANUAL`），不落表。
@@ -153,6 +168,6 @@ cd web;  npm run typecheck; npm run check:copy; npm run build
 
 ---
 
-## 9. 数据规模（开发库实测，2026-11-30）
+## 10. 数据规模（开发库实测，2026-11-30）
 
 22 张表 ｜ 32 个知识点 ｜ 40 道公共题 ｜ 169 条沉淀 ｜ 30 张卡片 ｜ 2713 道用户题 ｜ 430 个账号（压测与探针产生）
