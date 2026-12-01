@@ -1,0 +1,14 @@
+# 只约束「跨平台会被踩」的那几类文件，不对全仓库做归一化（避免一次性大 diff）
+
+# POSIX shell 脚本（含 Maven wrapper）必须是 LF —— CRLF 会让 Linux/macOS 报
+# /usr/bin/env: 'sh\r': No such file or directory
+demo/mvnw   text eol=lf
+*.sh        text eol=lf
+
+# Windows 批处理必须是 CRLF
+*.cmd       text eol=crlf
+
+# 二进制
+*.png       binary
+*.jpg       binary
+*.jar       binary
