@@ -1,5 +1,11 @@
 # Glean — 从一道题到一组可复习的资产
 
+[![ci](https://github.com/a-u-t-h-o-r/glean/actions/workflows/ci.yml/badge.svg)](https://github.com/a-u-t-h-o-r/glean/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.2-6db33f)
+![Vue](https://img.shields.io/badge/Vue-3.5-42b883)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-336791)
+
 拍照或粘贴题目 → 自动拆题 → 逐题流式解答 → 过闸门 → 沉淀成知识点挂载的资产 → 生成卡片 → 按 SM-2 复习 → 下次更熟。
 
 面向自学者与备考者（单用户到十人规模）。前后端分离，全部跑在本机或一台 2C4G 云主机上。
