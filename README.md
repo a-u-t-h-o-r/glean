@@ -10,16 +10,6 @@
 
 面向自学者与备考者（单用户到十人规模）。前后端分离，全部跑在本机或一台 2C4G 云主机上。
 
-## 界面
-
-| 对话式主页（贴题即解答，答案直接显示在题目卡右侧） | 沉淀详情（闸门逐条给判据） |
-| --- | --- |
-| ![conversation](docs/assets/screenshots/01-conversation.png) | ![gate report](docs/assets/screenshots/02-gate-report.png) |
-
-管理台（全站用量、按用途分布、成本估算）：
-
-![admin](docs/assets/screenshots/03-admin-dashboard.png)
-
 ---
 
 ## 1. 能做什么
@@ -37,19 +27,20 @@
 
 ---
 
-## 2. 界面一览
+## 2. 界面
 
-四张图都是真机拍摄（本地 8080 + 真模型，非 Mock；`docs/assets/`）。
+四张图都是真机拍摄（本地 8080 + 真模型，非 Mock；`docs/assets/screenshots/`）。
 
-| 对话页 | 题目详情 |
+| 对话式主页 | 题目详情 |
 | --- | --- |
-| ![对话页](docs/assets/shot-01-chat.png) | ![题目详情](docs/assets/shot-02-question.png) |
+| ![对话](docs/assets/screenshots/01-conversation.png) | ![题目详情](docs/assets/screenshots/04-question-detail.png) |
 | 贴一段题面就走流水线：建页 → 拆题 → 逐题解答，卡片上直接给答案 | 解答正文落库、公式按 TeX 渲染，可继续追问 |
 
 | 沉淀详情（闸门检查） | 管理台（流量与计费） |
 | --- | --- |
-| ![沉淀详情](docs/assets/shot-03-gate.png) | ![管理台](docs/assets/shot-04-admin.png) |
+| ![沉淀](docs/assets/screenshots/02-gate-report.png) | ![管理台](docs/assets/screenshots/03-admin-dashboard.png) |
 | 十条闸门逐条给出结论与理由，不过闸门就落 `draft` 等人看 | ECharts 按用途/按日聚合调用量、token 与估算成本；ECharts 只进 `/admin` chunk |
+
 
 ---
 ## 3. 架构
@@ -113,7 +104,7 @@ web/                       前端（Vite dev 端口 5173）
   src/views/               18 个视图（主站 16 + admin 2）
   src/api/                 手写 fetch 封装（含 token 单飞刷新、幂等键、SSE 解析）
   src/composables/         求解队列、知识点树索引、学科词表
-docs/                      契约、手册、待办、进度快照（见 §7）
+docs/                      活文档（契约 / 手册 / 索引）+ archive/ 归档（见 §7）
 ```
 
 ---
@@ -170,8 +161,8 @@ cd web;  npm run typecheck; npm run check:copy; npm run build
 | [`docs/backend-guide.md`](docs/backend-guide.md) | 后端实现手册：DDL、分层、提示词全文 |
 | [`docs/frontend-guide.md`](docs/frontend-guide.md) | 前端实现手册：路由、状态、mock 约定 |
 | [`docs/INDEX.md`](docs/INDEX.md) | 文档权威优先级与索引 |
-| [`docs/progress-001.md`](docs/progress-001.md) | 进度快照与收尾结论 |
-| [`docs/agent-todos-*.md`](docs/) | 逐轮派单与回执（工程过程记录） |
+| [`docs/archive/records/progress-001.md`](docs/archive/records/progress-001.md) | 进度快照与收尾结论（归档） |
+| [`docs/archive/`](docs/archive/) | 147 份过程文档：派单 / 回执 / 方案 / 记录（判据见其 README） |
 
 ---
 
