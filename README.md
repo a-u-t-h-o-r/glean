@@ -140,7 +140,7 @@ npm run dev                          # http://localhost:5173
 ## 7. 质量与验收
 
 ```powershell
-cd demo; .\mvnw.cmd -B test      # 94 tests / 0 failures / 12 skipped
+cd demo; .\mvnw.cmd -B test      # 139 tests / 0 failures / 12 skipped
 cd web;  npm run typecheck; npm run check:copy; npm run build
 ```
 
@@ -149,6 +149,24 @@ cd web;  npm run typecheck; npm run check:copy; npm run build
 1. **契约驱动测试**：`EnumContractTest` 直接解析 `docs/api-spec.md` §4.1 的枚举表，和 `/api/meta/enums` 逐字比对——契约改了实现没改，测试就红。
 2. **缺陷形状固定成测试**：`SseGateTest`（并发闸门必须释放）、`SplitQualityTest`（框选越界钳制）、`FinalAnswerGateTest`（畸形答案必须被拦）、`CardAutoTaskTest`（同日不重复建卡）。
 3. **活体探针**：真起服务、真登录、真打 SSE，断言事件序列与库内行（例如「空 `content` + `pageId` → `meta/delta/done` 且 `model=PAGE_ACK`」）。
+
+### 独立测试集（AGIEval 高考数学真题，2026-12-03）
+
+拿**外部真题**而不是自己出的题来量产品：从 AGIEval `gaokao-mathqa` 的 test 集均匀抽 30 道单选题（2008–2022，30 个不同卷别来源），走真实链路 `POST /api/pages`（文本）→ 自动拆题 → `POST /questions/{id}/solve` → 读 `short_answer` 与标准答案比对。
+
+| 指标 | 结果 |
+| --- | --- |
+| 判出选项字母 | **30 / 30** |
+| 答对 | **29 / 30（96.7%）** |
+| 用户能看到答案（`short_answer` 非空） | **30 / 30** |
+| 能进个人库（`pending` 及以上） | **29 / 30** |
+| 单题耗时（拆题→求解→沉淀→闸门） | ≈ 7 s |
+
+口径提醒：闸门与沉淀状态以**查库**为准——`GET /api/questions/{id}` 不返回 `gateReport`，脚本回执里那个字段恒为空。复现：`node tools/eval/run-eval.mjs --file data/eval/sets/subset-30.jsonl --limit 30`，再跑 `tools/eval/check-gate.ps1` 查库。
+
+这套外部集一共暴露并修掉 **5 类**「形式判据」缺陷（都不是模型能力问题）：选项行正则不认 `(A)` 版式、空行切题把选项切成第二题、`noSolutionClaim` 扫全文而非结论段、`\dfrac` 与 `\frac` 未归一、抄完选项后补括注被判不一致。
+
+局限（诚实）：① 30 题样本小，±5% 的差异不可信；② 公开基准很可能已在训练语料里（污染风险）；③ 闸门只拦「可机械判定的形态」，不判答案对错——那 1 道错答的沉淀照样进 `pending`。
 
 ---
 

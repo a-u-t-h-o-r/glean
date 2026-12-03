@@ -188,3 +188,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/eval/check-gate.ps1 -R
 （脚本必须存成 **UTF-8 with BOM**，否则 PowerShell 5.1 按 ANSI 读中文，here-string 解析会碎。）
 
 **作品集口径（042 后，当前可用）**：判出字母 **29/30**、答对 **29/30（96.7%）**、用户能看到答案 29/30、能进个人库（`pending` 及以上）**28/30**。043 修完后 `3349` 应回到 `pending`，届时口径为 29/29 可用。
+
+## 12. 043 + 044 复核（12-03 22:21 跑批）：闸门误伤清零
+
+043（`noSolutionClaim` 收窄到结论段）与 044（`answerOptionConsistency` 的归一化补全 + 抄完选项后补话的护栏）落地后，后端给了一次真机跑批；**我不重复跑，只按「查库为准」核对那份跑批**。
+
+| 指标 | 043 后（12-03 13:41） | **044 后（12-03 14:21，`run-2026-12-03T14-21-49.jsonl`）** |
+| --- | --- | --- |
+| 判出字母 | 30 / 30 | **30 / 30** |
+| 答对 | 29 / 30 | **29 / 30（96.7%）** |
+| `short_answer` 为空 | 0 | **0** |
+| 查库 `sediment.status` | `pending` 28 / `draft` 2 | **`pending` 29 / `draft` 1** |
+| `noSolutionClaim=fail` | 0 | **0** |
+| `answerOptionConsistency=fail` | 2（3378 / 3390） | **0** |
+| `answerBodyConsistency=fail` | 0 | **0** |
+
+**我核到的证据（`docker exec demo-db psql`，不是转述）**：
+
+- 跑批文件 `data/eval/runs/run-2026-12-03T14-21-49.jsonl` 30 行、`question 3525–3554`；查库该 30 题：`pending 29 / draft 1`、`short_answer` 为空 **0**；规则 fail 只有 `confidence` ×1 与 `solvability` ×1。
+- 唯一 `draft` 是 `3537`：`confidence 0.55 < 0.65` + `solvability` 复核认为题面条件足够而解析声称不足 —— **内容判定，不是归一化误伤**。
+- 唯一错答 `3554`（期望 B、模型给 A）：沉淀仍是 `pending`，因为闸门不判对错（口径写在 `api-spec` §3.7 与 README）。
+- `3378` 复解 → `sediment 602` = `pending`、`answerOptionConsistency` fail **0**；`3390` 复解 → `sediment 615` = `draft`，但它的 fail 是 `confidence`/`solvability`/`answerUniqueness`（内容），`answerOptionConsistency` fail **0** —— 与 043 回执 §5.1 的两条误伤一一对应。
+
+**043 的口径改法值得记一笔**：`conclusionSection` 不是简单「取全文末 300 字」。`3349` 的结构是 `无标题引言 → ## 分步解析 → ## 涉及的考点 → ## 易错点`，**没有「最终答案」段**，而「左段无解」恰好出现在「易错点」；所以顺序是：① 有 `## 最终答案` 就截到下一个 `## `；② 没有则**先切掉末尾辅助小节**（考点/易错/误区/来源/备注/补充说明/延伸/复习提），③ 再取**最后一个非空段落**，④ 超过 300 字才截尾。`solvability` 与 `noSolutionClaim` 现在共用这一个函数，不再各写一份。
+
+**044 的护栏（我最看重的一条）**：抄完选项再补一句话的放宽，必须同时满足「较短一侧 ≥12 字」且「前缀之后第一个字符不是 ASCII 字母/数字/小数点」；反例是 OCR 错字 `3 或` vs `3 盏`，短选项一律不豁免。
+
+**仍未闭合**：① 题面选项本身是 OCR 错字（`3 或`）时仍判 fail 落 `draft`，属「无法核对」而非「不一致」，是否改 `skip` 需裁决；② 历史 `gate_report` / `short_answer` 一律不回填；③ 契约升到 **v1.41**，把两条一致性规则的归一口径与 `noSolutionClaim` 的结论段口径写进 §3.7（只补语义，不动端点/表/错误码）。

@@ -17,7 +17,8 @@ import com.glean.service.GateService;
 
 /**
  * A80：`noSolutionClaim` —— 结论段声称「无解 / 题面自相矛盾」时落 draft。
- * 只读结论段（`## 最终答案` 之后，或全文末 200 字），避免正文里的「无解」误伤（A64 的教训）。
+ * 只读结论段（`## 最终答案` 之后；无该段时取正文最后一个非空段落，见 todos-043 的
+ * `SolvabilityChecker.conclusionSection`），避免正文里的「无解」误伤（A64 的教训）。
  */
 class NoSolutionClaimTest {
 

@@ -50,8 +50,17 @@ public class SolvabilityChecker {
     /** A64：结论区锚点（P2 结构固定小节）。 */
     private static final String FINAL_SECTION = "## 最终答案";
 
-    private static final int FALLBACK_TAIL_CHARS = 200;
+    /** todos-043：无「最终答案」段时，从正文末尾取多少字作为结论区（比 A64 的 200 略宽，含收尾语）。 */
+    private static final int FALLBACK_TAIL_CHARS = 300;
+
     private static final int SNIPPET_PAD = 60;
+
+    /**
+     * todos-043：辅助小节标题关键词——「涉及的考点 / 易错点 / 来源」等不承载结论，
+     * 若被算进结论区，正文措辞（如「左段无解」）会被误当成结论声明（真机 3349 实录）。
+     */
+    private static final List<String> AUX_SECTION_KEYWORDS = List.of("考点", "易错", "误区", "来源", "备注",
+            "补充说明", "延伸", "复习提");
 
     /** A79：盲复核——复核员只看题面、独立求解，并给出自己的 answer。 */
     public record SolvabilityResult(boolean solvable, String reason, List<String> triedApproaches, String answer) {
@@ -74,17 +83,75 @@ public class SolvabilityChecker {
 
     /** A64：结论区 = `## 最终答案` 起至末尾；无该段则取全文最后 200 字（此前的正文不参与判定）。 */
     public static String conclusionZone(String solutionMd) {
+        return conclusionSection(solutionMd);
+    }
+
+    /**
+     * todos-043：统一的「结论段」提取——`noSolutionClaim` 与 `solvability` 共用同一份实现，避免两处漂移。
+     *
+     * <p>有 {@code ## 最终答案}：从该标题截到下一个 {@code ## }（不含）或文末；不会把后面「易错点」等
+     * 小节一起吞进来。没有该段：先切掉末尾的辅助小节（考点/易错点/来源…），再取正文最后一个非空段落。
+     * 段落超过 {@value #FALLBACK_TAIL_CHARS} 字时只保留末尾这么多字。
+     */
+    public static String conclusionSection(String solutionMd) {
         if (solutionMd == null || solutionMd.isBlank()) {
             return "";
         }
         int idx = solutionMd.indexOf(FINAL_SECTION);
         if (idx >= 0) {
-            return solutionMd.substring(idx);
+            int end = solutionMd.indexOf("\n## ", idx + FINAL_SECTION.length());
+            String section = end > 0 ? solutionMd.substring(idx, end) : solutionMd.substring(idx);
+            return section.trim();
         }
-        if (solutionMd.length() <= FALLBACK_TAIL_CHARS) {
-            return solutionMd;
+        String body = stripAuxSections(solutionMd);
+        String paragraph = lastParagraph(body);
+        String zone = paragraph.isEmpty() ? body.trim() : paragraph;
+        if (zone.length() <= FALLBACK_TAIL_CHARS) {
+            return zone;
         }
-        return solutionMd.substring(solutionMd.length() - FALLBACK_TAIL_CHARS);
+        return zone.substring(zone.length() - FALLBACK_TAIL_CHARS).trim();
+    }
+
+    /** todos-043：去掉末尾的辅助小节（从第一个命中关键词的二级标题起截断）。 */
+    private static String stripAuxSections(String solutionMd) {
+        String[] lines = solutionMd.split("\n", -1);
+        int cut = lines.length;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (!line.startsWith("## ") || line.startsWith(FINAL_SECTION)) {
+                continue;
+            }
+            String title = line.substring(3);
+            for (String keyword : AUX_SECTION_KEYWORDS) {
+                if (title.contains(keyword)) {
+                    cut = i;
+                    break;
+                }
+            }
+            if (cut != lines.length) {
+                break;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cut; i++) {
+            sb.append(lines[i]).append('\n');
+        }
+        return sb.toString().trim();
+    }
+
+    /** todos-043：正文最后一个非空段落（结论段缺失时的近似）。 */
+    private static String lastParagraph(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String[] paragraphs = text.split("\n\\s*\n+");
+        for (int i = paragraphs.length - 1; i >= 0; i--) {
+            String p = paragraphs[i].trim();
+            if (!p.isEmpty() && !p.startsWith("#")) {
+                return p;
+            }
+        }
+        return "";
     }
 
     /** A64：一次命中的证据（命中词 + 前后 60 字摘录）。 */

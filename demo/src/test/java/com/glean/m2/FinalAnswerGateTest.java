@@ -77,6 +77,32 @@ class FinalAnswerGateTest {
         assertTrue(!gate.passed(), "任一规则 fail 时闸门整体不得通过（沉淀落 draft）");
     }
 
+    /**
+     * todos-044 真机 3467：答案段是「推导段（末尾给出数值）+ 单独一行 `选 C`」，
+     * final_answer 写成 `$\frac{\sqrt{30}}{10}$（选 C）`。值在推导段里、字母在另一行 →
+     * 剥掉括注字母后的数值核心必须能在答案段里找到。
+     */
+    @Test
+    void valueInsideDerivationWithLetterInParensPasses() {
+        SedimentDraft draft = new SedimentDraft(
+                "在直三棱柱中求异面直线所成角",
+                BODY_PREFIX + "\n\n## 最终答案\n\n"
+                        + "设 $BC=CA=CC_1=2$，建系得 $\\overrightarrow{BM}=(-1,1,2)$，$\\overrightarrow{AN}=(0,-1,2)$，故\n"
+                        + "$$\\cos\\theta=\\frac{|{-1}\\cdot0+1\\cdot(-1)+2\\cdot2|}{\\sqrt6\\cdot\\sqrt5}=\\frac{3}{\\sqrt{30}}=\\frac{\\sqrt{30}}{10}.$$\n\n"
+                        + "选 C",
+                "$\\frac{\\sqrt{30}}{10}$（选 C）",
+                "建系求法向量，再用夹角公式",
+                "把异面直线夹角当成向量夹角",
+                "",
+                List.of("空间向量"),
+                new BigDecimal("0.80"),
+                false);
+
+        GateService.GateResult gate = gateService().evaluate(draft, null);
+        assertEquals(Optional.of("pass"), resultOf(gate, "answerBodyConsistency"),
+                "答案段推导里给出的数值与 final_answer 的核心值一致，必须 pass");
+    }
+
     @Test
     void finalAnswerDisagreeingWithBodyFailsConsistency() {
         // 实测原样：正文算出 3，答案段落成畸形文本，final_answer 却是 1

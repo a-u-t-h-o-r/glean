@@ -329,8 +329,11 @@ public class GateService {
                 .replaceAll("[\\s|；;，,]+$", "");
     }
 
+    /** `\mathbb{R}` → `R`（todos-044：真机 3509 选项写 `R`、答案写 `\mathbb{R}`，渲染是同一个数集符号）。 */
+    private static final Pattern MATHBB_ONE_LETTER = Pattern.compile("\\\\mathbb\\s*\\{\\s*([A-Za-z])\\s*\\}");
+
     /**
-     * LaTeX 渲染等价写法归一（todos-042 缺陷 E）：`\dfrac`/`\tfrac`/`\cfrac` → `\frac`、删 `\left`/`\right`、
+     * LaTeX 渲染等价写法归一（todos-042 缺陷 E + todos-044）：`\mathbb{R}`→`R`/`ℝ`→`R`、
      * 删 `\,` `\;` `\!` `\ ` `\quad` `\qquad`、`\cdot`/`\times` → `*`、全角括号与逗号转半角。
      *
      * <p>这些写法渲染后完全一样，字面不同只是模型排版习惯差异（真机 3230/3232 的 `\dfrac{1}{9}` vs `\frac{1}{9}`），
@@ -340,12 +343,22 @@ public class GateService {
         if (raw == null) {
             return "";
         }
-        return raw
+        // todos-044：黑板粗体字母的三种写法（真机 3509：选项写 `R`，答案写 `\mathbb{R}`；数据集里也出现 `ℝ`）。
+        String text = MATHBB_ONE_LETTER.matcher(raw).replaceAll("$1")
+                .replace("ℝ", "R").replace("ℕ", "N").replace("ℤ", "Z").replace("ℚ", "Q").replace("ℂ", "C");
+        return text
                 .replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac").replace("\\cfrac", "\\frac")
                 .replace("\\left", "").replace("\\right", "")
                 .replace("\\quad", "").replace("\\qquad", "")
                 .replace("\\ ", "").replace("\\;", "").replace("\\,", "").replace("\\!", "")
                 .replace("\\cdot", "*").replace("\\times", "*")
+                // todos-044：关系符号/竖线的同义写法（先长后短，避免 `\le` 吃掉 `\leq`、`\leqslant`）；
+                // 真机 3378 的选项写 `\leq`、答案写 `\le`，不归一就等于把正确答案判错。
+                .replace("\\leqslant", "≤").replace("\\leq", "≤").replace("\\le", "≤")
+                .replace("\\geqslant", "≥").replace("\\geq", "≥").replace("\\ge", "≥")
+                .replace("\\neq", "≠").replace("\\ne", "≠")
+                .replace("\\lvert", "|").replace("\\rvert", "|").replace("\\vert", "|").replace("\\mid", "|")
+                .replace("\\lt", "<").replace("\\gt", ">")
                 .replace("（", "(").replace("）", ")")
                 .replace("，", ",").replace("；", ";");
     }
@@ -361,10 +374,37 @@ public class GateService {
                 .replaceAll("[,;:，。；：.]+$", "");
     }
 
+    /**
+     * todos-044：选项原文后缀的括注（`（注：…）`/`（说明：…）`/`（备注：…）`/`（按命题意图…）`）。
+     *
+     * <p>真机 3390 的 `final_answer` 是「选项 D 原文（注：严格按变换推导应为…；按命题意图选 D）」——
+     * 主体逐字抄对了，只是模型在末尾补了一句自我纠正的括注。这类括注不是选项内容本身，
+     * 比对前必须去掉，否则正确的逐字复述也会被判成「字母与原文不一致」。</p>
+     */
+    private static final Pattern TRAILING_NOTE = Pattern
+            .compile("^(.*)[(（]\\s*(?:注|说明|备注|按命题意图)[\\s\\S]*[)）]\\s*$");
+
+    /** 去掉末尾的括注（最多剥 3 层，避免「（注：…（…））」收尾漏剥）。 */
+    private static String stripTrailingNote(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        for (int i = 0; i < 3; i++) {
+            Matcher m = TRAILING_NOTE.matcher(text);
+            if (!m.matches()) {
+                return text;
+            }
+            String head = m.group(1).trim();
+            if (head.isEmpty()) {
+                return text;
+            }
+            text = head;
+        }
+        return text;
+    }
+
     /** 逐字一致：归一化后相等（含忽略大小写），或一方是另一方的前缀且长度差 ≤2（容许漏抄句末标点）。 */
     private static boolean sameOptionText(String copied, String original) {
-        String left = normalizeOptionText(copied);
-        String right = normalizeOptionText(original);
+        String left = normalizeOptionText(stripTrailingNote(copied));
+        String right = normalizeOptionText(stripTrailingNote(original));
         if (left.isEmpty() || right.isEmpty()) {
             return false;
         }
@@ -373,7 +413,19 @@ public class GateService {
         }
         String longer = left.length() >= right.length() ? left : right;
         String shorter = left.length() >= right.length() ? right : left;
-        return longer.length() - shorter.length() <= 2 && longer.toLowerCase().startsWith(shorter.toLowerCase());
+        if (longer.length() - shorter.length() <= 2 && longer.toLowerCase().startsWith(shorter.toLowerCase())) {
+            return true;
+        }
+        // todos-044：逐字抄完选项后又补了一段自己的话（真机 3477 的「…得到曲线 $C_{2}$。（严格验算：…）」）。
+        // 只在原选项够长（≥12 字）且前缀之后是标点/中文标点时才放宽——短选项（「3 或」）与数字相邻的选项
+        // 绝不走这条，避免把「3 盏」之类真不一致放过。
+        if (shorter.length() >= 12 && longer.startsWith(shorter)) {
+            char next = longer.charAt(shorter.length());
+            // 只看 ASCII：中文（「按」「注」等）是新句子的开始，不算「还是同一个数/词」。
+            boolean asciiAlnum = next < 128 && Character.isLetterOrDigit(next);
+            return !asciiAlnum && next != '.';
+        }
+        return false;
     }
 
     private static String shorten(String text) {
@@ -383,7 +435,12 @@ public class GateService {
 
     // ————————————————————— A80：结论段「无解」类断言 —————————————————————
 
-    /** A80：只读结论段；命中即需人工确认（落 draft），不区分是题面问题还是解答问题。 */
+    /**
+     * A80：只读结论段；命中即需人工确认（落 draft），不区分是题面问题还是解答问题。
+     * todos-043：结论段由 {@link SolvabilityChecker#conclusionSection(String)} 统一提取（与 solvability 同源）——
+     * 有 `## 最终答案` 取该段，否则取正文最后一个非空段落（并先切掉「易错点」等辅助小节），
+     * 正文分段讨论里的「左段无解」不再触发（真机 3349 误伤）。
+     */
     private static final List<String> NO_SOLUTION_CLAIMS = List.of("无解", "自相矛盾", "无法求解", "不存在满足",
             "不存在这样的", "题设矛盾", "条件矛盾",
             // todos-040 缺陷 C：模型改用「选项/题目本身有问题」的说法时也要拦（subset-30 [14] 实测漏判）
@@ -394,7 +451,8 @@ public class GateService {
         if (!ruleEnabled("noSolutionClaim")) {
             return;
         }
-        String zone = SolvabilityChecker.conclusionZone(draft.solutionMd());
+        // todos-043：结论段统一由 SolvabilityChecker.conclusionSection 提取（与 solvability 同源，避免两处漂移）
+        String zone = SolvabilityChecker.conclusionSection(draft.solutionMd());
         if (zone == null || zone.isBlank()) {
             return;
         }
@@ -567,6 +625,8 @@ public class GateService {
     /** 去掉字母写法后的「核心答案」文本（两侧同一套处理，用于相等/包含比对）。 */
     private static String answerCore(String normalized) {
         String core = normalized;
+        // todos-044：值后面的括注字母（真机 3467 的 `$\frac{\sqrt{30}}{10}$（选 C）` → 核心是数值本身）。
+        core = core.replaceAll("[（(]\\s*选\\s*[A-D]\\s*[）)]", "");
         core = core.replaceAll("(?:对应)?选项[（(]?[A-D][）)]?", "");
         core = core.replaceAll("^(?:选)?[（(]?[A-D][）)]?[:：，,]?", "");
         // 尾部的字母写法有两种词序（真机 3149 `，选 (C)`、3097 `，对应选项 B`），必须都剥掉。
