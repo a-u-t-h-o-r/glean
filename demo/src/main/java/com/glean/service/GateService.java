@@ -427,8 +427,17 @@ public class GateService {
     }
 
     /**
-     * A135-2：`final_answer` 与正文「## 最终答案」段的可读文本比对（两边同一套归一化）。
+     * A135-2 / todos-041：`final_answer` 与正文「## 最终答案」段的可读文本比对（两边同一套归一化）。
      * 正文没有该段时**整条不出现**（无从比对，不制造噪音）；正文段比对为空的也跳过。
+     *
+     * <p>todos-041 修正（真机 30 题实证）：提示词明确要求把「验算」写进答案段，所以「答案段里只有答案」
+     * 这个隐含前提不成立。原实现拿整段比对，导致凡写了验算的正确答案一律判 fail（30 题里 10 条被清空
+     * `short_answer`）。现在三重判定（全部确定性，口径见 api-spec v1.40 §3.7）：</p>
+     * <ol>
+     *   <li><b>字母优先</b>：两侧都解析出选项字母且不同 → fail（这是最硬的信号，不能被下面的宽松比对放过）。</li>
+     *   <li><b>核心相等</b>：去掉「选 A：」「(C)」「A：」「，选 B」「对应选项 B」这类字母写法后，文本相等 → pass。</li>
+     *   <li><b>核心包含</b>：一侧是另一侧的子串，且边界两侧不是数字/小数点（防 `1` 命中 `12`）→ pass。</li>
+     * </ol>
      */
     private void appendAnswerBodyConsistency(List<GateRule> report, SedimentDraft draft) {
         if (!ruleEnabled("answerBodyConsistency")) {
@@ -439,20 +448,147 @@ public class GateService {
             skipAnswerBody("正文里没有最终答案段");
             return;
         }
-        String body = normalizeAnswer(section);
+        List<String> paragraphs = answerParagraphs(section);
+        if (paragraphs.isEmpty()) {
+            skipAnswerBody("答案段里没有可读文本");
+            return;
+        }
         String finalAnswer = normalizeAnswer(draft.finalAnswer());
-        if (body.isEmpty() || finalAnswer.isEmpty()) {
+        String finalCore = answerCore(finalAnswer);
+        String finalLetter = answerLetter(draft.finalAnswer());
+        if (finalCore.isEmpty()) {
             skipAnswerBody("答案段或 final_answer 归一化后为空");
             return;
         }
-        if (body.equals(finalAnswer)) {
-            report.add(new GateRule("answerBodyConsistency", "pass",
-                    "正文答案段与 final_answer 一致：" + shorten(section)));
+
+        // 真机 3124/3137：答案段是「推导段 + 加粗答案行 + 验算段」，所以逐段找命中，而不是只看第一段。
+        String letterConflict = null;
+        for (String paragraph : paragraphs) {
+            String body = normalizeAnswer(paragraph);
+            if (body.isEmpty()) {
+                continue;
+            }
+            String bodyLetter = answerLetter(paragraph);
+            if (bodyLetter != null && finalLetter != null && !bodyLetter.equals(finalLetter)) {
+                if (letterConflict == null) {
+                    letterConflict = bodyLetter;
+                }
+                continue;
+            }
+            String bodyCore = answerCore(body);
+            if (bodyCore.isEmpty()) {
+                continue;
+            }
+            if (bodyCore.equals(finalCore)) {
+                report.add(new GateRule("answerBodyConsistency", "pass",
+                        "正文答案段与 final_answer 一致：" + shorten(paragraph)));
+                return;
+            }
+            if (containsDelimited(bodyCore, finalCore) || containsDelimited(finalCore, bodyCore)) {
+                report.add(new GateRule("answerBodyConsistency", "pass",
+                        "正文答案段包含 final_answer 的核心答案：" + shorten(paragraph)));
+                return;
+            }
+            // 字母一致 + 数值一致：题面选项本身是 OCR 错字时（真机 3164「3 或」），
+            // 正文抄错字、final_answer 写对，两者仍是同一答案。
+            if (bodyLetter != null && finalLetter != null && bodyLetter.equals(finalLetter)) {
+                String bodyNumbers = numberSignature(bodyCore);
+                if (!bodyNumbers.isEmpty() && bodyNumbers.equals(numberSignature(finalCore))) {
+                    report.add(new GateRule("answerBodyConsistency", "pass",
+                            "正文答案段选 " + bodyLetter + "、数值同为 " + bodyNumbers + "：" + shorten(paragraph)));
+                    return;
+                }
+            }
+        }
+        if (letterConflict != null) {
+            report.add(new GateRule("answerBodyConsistency", "fail",
+                    "正文答案段选 " + letterConflict + "，而 final_answer 选 " + finalLetter + "，两者不一致"));
             return;
         }
         report.add(new GateRule("answerBodyConsistency", "fail",
-                "正文答案段写「" + shorten(section) + "」，而 final_answer 是「" + shorten(draft.finalAnswer())
-                        + "」，两者不一致"));
+                "正文答案段写「" + shorten(paragraphs.get(0)) + "」，而 final_answer 是「"
+                        + shorten(draft.finalAnswer()) + "」，两者不一致"));
+    }
+
+    /**
+     * 取答案里的选项字母：`选 B` / `(C)` / `A：` / `，选 D` / `对应选项 B`。解析不出返回 null。
+     *
+     * <p>只认**答案语境**下的字母，不认正文里随手出现的变量名（如 `$A\cap B$`）。</p>
+     */
+    private static String answerLetter(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String clean = text.replace("$", "").replace("\\", "");
+        Matcher m = ANSWER_LETTER.matcher(clean);
+        if (!m.find()) {
+            return null;
+        }
+        for (int group = 1; group <= m.groupCount(); group++) {
+            if (m.group(group) != null) {
+                return m.group(group);
+            }
+        }
+        return null;
+    }
+
+    /** 去掉字母写法后的「核心答案」文本（两侧同一套处理，用于相等/包含比对）。 */
+    private static String answerCore(String normalized) {
+        String core = normalized;
+        core = core.replaceAll("(?:对应)?选项[（(]?[A-D][）)]?", "");
+        core = core.replaceAll("^(?:选)?[（(]?[A-D][）)]?[:：，,]?", "");
+        // 尾部的字母写法有两种词序（真机 3149 `，选 (C)`、3097 `，对应选项 B`），必须都剥掉。
+        core = core.replaceAll("[,，]?\\s*(?:对应)?(?:选项|选)?\\s*[（(]?[A-D][）)]?\\s*$", "");
+        core = core.replaceAll("^[:：，,]+|[:：，,]+$", "");
+        return core.trim();
+    }
+
+    /**
+     * 答案里出现的数值（保持顺序）：用于「选项字母一致 + 数值一致」的收尾判定。
+     * 真机 3164 题面选项本身是 OCR 错字「3 或」，正文抄了它、final_answer 写「3 盏」，
+     * 字母同为 B 且数值同为 3 → 属于同一答案，不该拦。
+     */
+    private static String numberSignature(String core) {
+        if (core == null || core.isEmpty()) {
+            return "";
+        }
+        Matcher m = NUMBER_TOKEN.matcher(core);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(m.group());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * `shorter` 是否出现在 `longer` 里，且两侧边界不是数字/小数点/字母。
+     * 目的：`1` 不得命中 `12`、`2` 不得命中 `2.5`，而 `[-1,+∞)` 可以命中一段叙述。
+     */
+    private static boolean containsDelimited(String longer, String shorter) {
+        if (longer == null || shorter == null || shorter.isEmpty() || shorter.length() >= longer.length()) {
+            return false;
+        }
+        int from = 0;
+        while (true) {
+            int idx = longer.indexOf(shorter, from);
+            if (idx < 0) {
+                return false;
+            }
+            boolean leftOk = idx == 0 || !isNumericEdge(longer.charAt(idx - 1));
+            int end = idx + shorter.length();
+            boolean rightOk = end == longer.length() || !isNumericEdge(longer.charAt(end));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            from = idx + 1;
+        }
+    }
+
+    private static boolean isNumericEdge(char c) {
+        return (c >= '0' && c <= '9') || c == '.' || c == '．';
     }
 
     private static void skipAnswerBody(String reason) {
@@ -460,8 +596,54 @@ public class GateService {
         log.info("gate rule skipped: answerBodyConsistency reason={} skippedTotal={}", reason, total);
     }
 
-    /** 取最后一个「## 最终答案」段（含标题行之后的内容）；找不到返回 null。 */
-    private static String answerSection(String solutionMd) {
+    /** 答案段里的噪音行：验算 / 检验 / 说明 / 注 / 来源 —— 不属于「答案」本身。 */
+    private static final Pattern ANSWER_NOISE_LINE =
+            Pattern.compile("^\\s*(?:验算|检验|验证|说明|备注|注|来源|补充)\\s*[:：]");
+
+    /**
+     * 答案语境下的选项字母（三段任一，取第一个命中的非空分组）：
+     * `选 B` / `(C)` 开头 / `A：` 开头。只认答案位置，不认正文变量名。
+     */
+    private static final Pattern ANSWER_LETTER = Pattern.compile(
+            "选\\s*[（(]?\\s*([A-D])[）)]?"
+                    + "|^[（(]\\s*([A-D])\\s*[）)]"
+                    + "|^([A-D])\\s*[:：，,]");
+
+    /** 答案里的数值标记（`numberSignature` 用）：`-1`、`3`、`2.5`。 */
+    private static final Pattern NUMBER_TOKEN = Pattern.compile("-?\\d+(?:\\.\\d+)?");
+
+    /**
+     * todos-041：把答案段拆成**段落列表**（丢掉空段与以「验算/检验/说明/注/来源」开头的噪音行）。
+     *
+     * <p>为什么不能整段比对：提示词要求把验算写进「## 最终答案」段，整段比对等于「答案段里除答案外
+     * 不许有任何内容」，与提示词直接冲突（真机 30 题里 10 条正确答案因此被判 fail、`short_answer` 被清空）。
+     * 为什么也不能只看首段：真机 3124/3137 的答案段是「推导段 → 加粗答案行 → 验算段」，
+     * 真正的答案在第 2 段，只看首段会把正确答案判 fail。</p>
+     */
+    private static List<String> answerParagraphs(String section) {
+        List<String> paragraphs = new ArrayList<>();
+        if (section == null || section.isBlank()) {
+            return paragraphs;
+        }
+        for (String paragraph : section.trim().split("\\n\\s*\\n+")) {
+            StringBuilder kept = new StringBuilder();
+            for (String line : paragraph.split("\\R")) {
+                if (line.isBlank() || ANSWER_NOISE_LINE.matcher(line).find()) {
+                    continue;
+                }
+                if (kept.length() > 0) {
+                    kept.append('\n');
+                }
+                kept.append(line.trim());
+            }
+            if (kept.length() > 0) {
+                paragraphs.add(kept.toString());
+            }
+        }
+        return paragraphs;
+    }
+
+    /** 取最后一个「## 最终答案」段（含标题行之后的内容）；找不到返回 null。 */    private static String answerSection(String solutionMd) {
         if (solutionMd == null || solutionMd.isBlank()) {
             return null;
         }
