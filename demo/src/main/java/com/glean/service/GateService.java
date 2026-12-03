@@ -364,7 +364,10 @@ public class GateService {
 
     /** A80：只读结论段；命中即需人工确认（落 draft），不区分是题面问题还是解答问题。 */
     private static final List<String> NO_SOLUTION_CLAIMS = List.of("无解", "自相矛盾", "无法求解", "不存在满足",
-            "不存在这样的", "题设矛盾", "条件矛盾");
+            "不存在这样的", "题设矛盾", "条件矛盾",
+            // todos-040 缺陷 C：模型改用「选项/题目本身有问题」的说法时也要拦（subset-30 [14] 实测漏判）
+            "无正确选项", "没有正确选项", "选项设置有误", "选项有误", "四个选项均不成立", "选项均不成立",
+            "题目有误", "题干有误", "题目条件有误");
 
     private void appendNoSolutionClaim(List<GateRule> report, SedimentDraft draft) {
         if (!ruleEnabled("noSolutionClaim")) {

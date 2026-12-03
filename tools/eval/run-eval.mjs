@@ -167,9 +167,8 @@ for (let i = 0; i < slice.length; i++) {
   const q = slice[i]
   const expected = normalizeExpected(q.label)
   const multi = expected.length > 1
-  // 题面与选项之间的空行会被文本切题规则当成「另一道题」的边界（实测会把选项块切成第 2 题），
-  // 这里先压掉空行，保证一次提交 = 一道题；该行为已在评测报告里作为产品侧瑕疵记录。
-  const text = `${q.question}\n${q.options.join('\n')}`.replace(/\n\s*\n+/g, '\n')
+  // todos-040 缺陷 B 已修（选项块会并回上一题），这里不再压空行——保留用户真实粘贴形态。
+  const text = `${q.question}\n${q.options.join('\n')}`
   const row = {
     i: START + i,
     source: q.source,

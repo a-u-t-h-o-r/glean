@@ -72,7 +72,10 @@ const SEDIMENT_JSON = JSON.stringify({
     '最后验算：用洛必达对 $\\frac{\\sin x}{x}$ 上下求导，得 $\\frac{\\cos x}{1}\\to 1$，与重要极限结论一致。' +
     // A135：FAKE_ANSWER_SECTION_MISMATCH=1 复现实测缺陷 —— 正文算出 3、答案段落成畸形 LaTeX，
     // 而 finalAnswer 仍是 1；此时 answerBodyConsistency 必须 fail（沉淀落 draft、short_answer 清空）
-    (process.env.FAKE_ANSWER_SECTION_MISMATCH === '1' ? '\n\n## 最终答案\n\n极限值为 \\$。' : ''),
+    (process.env.FAKE_ANSWER_SECTION_MISMATCH === '1' ? '\n\n## 最终答案\n\n极限值为 \\$。' : '') +
+    // todos-040：FAKE_ANSWER_SECTION_MATCH=1 让答案段与 finalAnswer（'1'）一致，
+    // 供真机验证「(A)$1$ 这类版式的选择题，short_answer 只给选项字母」走通
+    (process.env.FAKE_ANSWER_SECTION_MATCH === '1' ? '\n\n## 最终答案\n\n1' : ''),
   // A68：FAKE_OPTION_DOUBLE=1 时沉淀答案也给两个字母，让 answerUniqueness=fail（选项唯一性）
   // A76：FAKE_ANSWER_MISMATCH=1 时答案字母与原文不符（抄的是 B 的原文却选 C），供 answerOptionConsistency 走 fail 路径
   finalAnswer: process.env.FAKE_OPTION_DOUBLE === '1'
@@ -107,7 +110,9 @@ const SOLVE_ANSWER = [
   '',
   '## 最终答案',
   '',
-  '极限值为 \\$。',
+  // todos-040：FAKE_ANSWER_SECTION_MATCH=1 让 P2 正文的答案段写成可读的最终答案 '1'，
+  // 供真机验证「(A)$1$ 这类版式的选择题 short_answer 只给选项字母」走通（默认仍是畸形 LaTeX）
+  process.env.FAKE_ANSWER_SECTION_MATCH === '1' ? '1' : '极限值为 \\$。',
   '',
   '## 来源',
   '',

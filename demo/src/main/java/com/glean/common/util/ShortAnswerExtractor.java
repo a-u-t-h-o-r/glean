@@ -37,8 +37,23 @@ public final class ShortAnswerExtractor {
         OTHER
     }
 
-    /** 选项行：`A.` / `A、` / `A．` / `A)`。 */
-    private static final Pattern OPTION_LINE = Pattern.compile("^\\s*([A-D])\\s*[.、．)）]\\s*(.+)$");
+    /** 选项行：`A.` / `A、` / `A．` / `A)` / `(A)` / `（A）`（todos-040 缺陷 A：AGIEval 全用 `(A)$…$`）。 */
+    private static final Pattern OPTION_LINE =
+            Pattern.compile("^\\s*[(（]?\\s*([A-D])\\s*[)）.、．]\\s*(.+)$");
+    /** 选项标记（不依赖换行）：四个选项挤在同一行时按标记切段。 */
+    private static final Pattern OPTION_MARKER =
+            Pattern.compile("[(（]\\s*([A-D])\\s*[)）]|(?:^|[\\n\\s])([A-D])\\s*[.、．]");
+    /** 分数（数学归一化用）：`\frac{a}{b}` → `(a)/(b)`；`\dfrac`/`\tfrac`/`\cfrac` 先视为 `\frac`。 */
+    private static final Pattern FRAC = Pattern.compile("\\\\[dtc]?frac\\{([^{}]*)\\}\\{([^{}]*)\\}");
+    /** 排版类命令（`\,` `\;` `\!` `\ ` `\quad` `\qquad`）：数学上无意义，比对前删掉。 */
+    private static final Pattern TEX_SPACING = Pattern.compile("\\\\[,;! ]|\\\\q?quad");
+    /** 答案段里点名了选项：`与选项 (B) 一致` / `选项B` —— 模型常用这种说法代替「选 B」。 */
+    private static final Pattern ANSWER_OPTION_REF = Pattern.compile("选项\\s*[(（]?\\s*([A-D])");
+    /** 行内/行间公式片段：`$…$`、`\\(…\\)`、`\\[…\\]`（答案的「真正内容」常只占其中一段）。 */
+    private static final Pattern MATH_SPAN =
+            Pattern.compile("\\$([^$]{1,200})\\$|\\\\\\((.{1,200}?)\\\\\\)|\\\\\\[(.{1,200}?)\\\\\\]");
+    /** 纯数值（含小数与负号）：只有这种候选才允许走「数值 + 噪音后缀」的宽松对齐。 */
+    private static final Pattern NUMERIC_FORM = Pattern.compile("-?\\d+(?:\\.\\d+)?");
     /** 选择题问法（配合选项行一起判定）。 */
     private static final Pattern CHOICE_PROMPT = Pattern.compile("下列|以下|正确的是|不正确的是");
     /** 填空标记。 */
@@ -136,23 +151,178 @@ public final class ShortAnswerExtractor {
                 return joinLetters(letters);
             }
         }
+        // todos-040：模型也常用「…，与选项 (B) 一致」这种说法点名选项。
+        Matcher optionRef = ANSWER_OPTION_REF.matcher(text);
+        if (optionRef.find()) {
+            return optionRef.group(1);
+        }
         Map<String, String> options = optionTable(stemMd);
         if (options.isEmpty()) {
             return null;
         }
-        String probe = normalizeText(text);
-        List<String> hits = new ArrayList<>();
-        for (Map.Entry<String, String> entry : options.entrySet()) {
-            String optionText = normalizeText(entry.getValue());
-            // 只认「答案段就是这条选项原文」的反查；`contains` 会让 $2$ / $4$ 这类数字互相误命中。
-            if (!optionText.isEmpty() && probe.equals(optionText)) {
-                hits.add(entry.getKey() + optionText);
+        // todos-040 缺陷 A：只认「整段等于选项原文」会让「答案是算式/带推导的结果」全部落空，
+        // 这里再拿答案段里的若干候选片段（末尾等号右侧、按标点切出的片段）与选项做归一化比对，
+        // 仍然要求**唯一命中**才算数——同时命中两项就返回 null，不猜。
+        Set<Character> matched = new LinkedHashSet<>();
+        for (String candidate : answerCandidates(text)) {
+            for (Map.Entry<String, String> entry : options.entrySet()) {
+                if (matchesOption(candidate, entry.getValue())) {
+                    matched.add(entry.getKey().charAt(0));
+                }
             }
         }
-        if (hits.size() == 1) {
-            return hits.get(0).substring(0, 1);
+        if (matched.size() == 1) {
+            return String.valueOf(matched.iterator().next());
         }
         return null;
+    }
+
+    /** 答案段里的候选片段：整段、末尾 `=` 右侧、按中文标点切出的各片段（保持原文，归一化交给 matchesOption）。 */
+    private static List<String> answerCandidates(String text) {
+        Set<String> candidates = new LinkedHashSet<>();
+        addCandidate(candidates, text);
+        int eq = text.lastIndexOf('=');
+        if (eq >= 0 && eq + 1 < text.length()) {
+            addCandidate(candidates, text.substring(eq + 1));
+        }
+        int lastEq = text.lastIndexOf("\\equiv");
+        if (lastEq >= 0 && lastEq + 6 < text.length()) {
+            addCandidate(candidates, text.substring(lastEq + 6));
+        }
+        for (String piece : text.split("[，,；;。]")) {
+            addCandidate(candidates, piece);
+        }
+        // 「$b\in(…)$」「所成角为 $…$」这类写法：真正与选项对齐的是关系词右侧的那段。
+        for (String marker : new String[] {"\\in", "=", "为", "是"}) {
+            int at = text.lastIndexOf(marker);
+            if (at > 0 && at + marker.length() < text.length()) {
+                addCandidate(candidates, text.substring(at + marker.length()));
+            }
+        }
+        // 答案常写成「……余弦为 $-\dfrac{\sqrt3}{2}$，取锐角后所成角为 $\dfrac{\pi}{6}$」：
+        // 真正与选项对齐的是某个公式片段，所以把每段行内公式（含其 `=` 右侧）也作为候选。
+        Matcher math = MATH_SPAN.matcher(text);
+        while (math.find()) {
+            String span = math.group(1) != null ? math.group(1)
+                    : math.group(2) != null ? math.group(2) : math.group(3);
+            addCandidate(candidates, span);
+            if (span != null) {
+                int spanEq = span.lastIndexOf('=');
+                if (spanEq >= 0 && spanEq + 1 < span.length()) {
+                    addCandidate(candidates, span.substring(spanEq + 1));
+                }
+            }
+        }
+        return new ArrayList<>(candidates);
+    }
+
+    private static void addCandidate(Set<String> candidates, String value) {
+        if (value == null) {
+            return;
+        }
+        String trimmed = value.trim();
+        if (!trimmed.isEmpty() && trimmed.length() <= 120) {
+            candidates.add(trimmed);
+        }
+    }
+
+    /**
+     * 候选片段与选项原文是否等价：算两种「宽松形态」，任一相等即算命中。
+     *
+     * <p>为什么不能只做一次朴素归一化：模型的答案与题面选项常在同一处写法不同——
+     * `\dfrac{\sqrt{30}}{10}` vs `\frac{\sqrt{30}}{10}`、`\sqrt2` vs `\sqrt{2}`、`\ ` 与 `,` 混用。
+     * 形态一直接抹掉分式命令与括号（同写法必然对齐），形态二把不嵌套的分式改写成 `a/b`
+     * （处理「答案写 2/3、选项写 \frac{2}{3}」）。两种形态都不做数值计算，仍然要求唯一命中。</p>
+     */
+    private static boolean matchesOption(String candidate, String optionText) {
+        Set<String> candidateForms = looseForms(candidate);
+        Set<String> optionForms = looseForms(optionText);
+        for (String form : candidateForms) {
+            if (optionForms.contains(form)) {
+                return true;
+            }
+        }
+        // 数据集的选项偶有 OCR 噪声（实测 subset-30 [16] 选项写成「3 或」而正确值是 3）：
+        // 纯数值答案允许与「数值 + 无数字后缀」的选项对齐。要求不带数字的后缀，避免 1 命中 12。
+        for (String form : candidateForms) {
+            if (!NUMERIC_FORM.matcher(form).matches()) {
+                continue;
+            }
+            for (String option : optionForms) {
+                if (option.startsWith(form) && !option.substring(form.length()).matches(".*\\d.*")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> looseForms(String raw) {
+        Set<String> forms = new LinkedHashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return forms;
+        }
+        String trimmed = trimDelimiters(raw);
+        forms.add(squeeze(trimmed.replaceAll("\\\\[dtc]?frac", "")));
+        String slashed = trimmed;
+        for (int round = 0; round < 4; round++) {
+            Matcher matcher = FRAC.matcher(slashed);
+            if (!matcher.find()) {
+                break;
+            }
+            StringBuilder sb = new StringBuilder();
+            do {
+                matcher.appendReplacement(sb,
+                        Matcher.quoteReplacement(matcher.group(1) + "/" + matcher.group(2)));
+            } while (matcher.find());
+            matcher.appendTail(sb);
+            slashed = sb.toString();
+        }
+        forms.add(squeeze(slashed));
+        forms.remove("");
+        return forms;
+    }
+
+    /**
+     * 去掉包裹公式的 LaTeX 定界符与行内 `$`：`\)`、`\]`、`\(`、`\[` 与首尾的 `$`。
+     * 只动定界符，不动 `(`/`)` 本身——区间答案 `(-1,3)` 与选项必须保持可比较。
+     */
+    private static String trimDelimiters(String raw) {
+        String value = raw.replaceAll("\\\\[()\\[\\]]", "");
+        return value.replaceAll("^\\$|\\$$", "").trim();
+    }
+
+    /** 宽松收紧：去排版命令、`\le`/`\ge` 统一成符号、去 `$`、反斜杠、大括号与空白。 */
+    private static String squeeze(String raw) {
+        // 逐字符删除更安全：`[{}$\s]` 这种字符类里转义容易把 `\sqrt` 的 `s` 也吃掉（实测 `sqrt2` 变 `qrt2`）。
+        String value = TEX_SPACING.matcher(raw).replaceAll("")
+                .replace("\\left", "").replace("\\right", "")
+                .replace("\\leq", "≤").replace("\\le", "≤")
+                .replace("\\geq", "≥").replace("\\ge", "≥")
+                .replace("\\mid", "|")
+                .replace("\\cdot", "·");
+        value = value.replaceAll("\\\\[dtc]?frac", "")
+                .replace("$", "").replace("{", "").replace("}", "").replace("\\", "");
+        return value.replaceAll("\\s+", "");
+    }
+
+    /** 数学归一化：去 `\left`/`\right`、`\frac{a}{b}` → `(a)/(b)`、去 `{}` 与空白、`\le`/`\ge` 转符号。 */
+    private static String normalizeMath(String raw) {
+        String value = TEX_SPACING.matcher(raw)
+                .replaceAll("")
+                .replace("\\left", "")
+                .replace("\\right", "")
+                .replace("\\leq", "≤").replace("\\le", "≤")
+                .replace("\\geq", "≥").replace("\\ge", "≥")
+                .replace("\\mid", "|")
+                .replace("\\cdot", "·");
+        Matcher frac = FRAC.matcher(value);
+        StringBuilder out = new StringBuilder();
+        while (frac.find()) {
+            frac.appendReplacement(out, "(" + frac.group(1) + ")/(" + frac.group(2) + ")");
+        }
+        frac.appendTail(out);
+        return out.toString().replace("{", "").replace("}", "").replaceAll("\\s+", "");
     }
 
     private static String joinLetters(Set<Character> letters) {
@@ -300,7 +470,7 @@ public final class ShortAnswerExtractor {
         return value;
     }
 
-    /** 题面选项表：字母 → 选项原文（按出现顺序）。 */
+    /** 题面选项表：字母 → 选项原文（按出现顺序）。行式解析不足两项时退回按标记切段。 */
     private static Map<String, String> optionTable(String stemMd) {
         Map<String, String> options = new LinkedHashMap<>();
         if (stemMd == null) {
@@ -310,6 +480,41 @@ public final class ShortAnswerExtractor {
             Matcher matcher = OPTION_LINE.matcher(line);
             if (matcher.matches()) {
                 options.putIfAbsent(matcher.group(1), clean(matcher.group(2)));
+            }
+        }
+        if (options.size() >= 2) {
+            return options;
+        }
+        // todos-040 缺陷 A 的兜底：`(A)$x$ (B)$y$` 四个选项挤在同一行时，行式正则整行只算一项。
+        Map<String, String> byMarker = optionTableByMarker(stemMd);
+        return byMarker.size() > options.size() ? byMarker : options;
+    }
+
+    /** 按标记切段：每个选项从标记后到下一个标记前（与 GateService 的口径一致）。 */
+    private static Map<String, String> optionTableByMarker(String stemMd) {
+        Map<String, String> options = new LinkedHashMap<>();
+        List<String> letters = new ArrayList<>();
+        List<Integer> starts = new ArrayList<>();
+        List<Integer> textStarts = new ArrayList<>();
+        Matcher matcher = OPTION_MARKER.matcher(stemMd);
+        while (matcher.find()) {
+            String letter = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            if (!letters.isEmpty() && letters.get(letters.size() - 1).equals(letter)) {
+                continue;
+            }
+            letters.add(letter);
+            starts.add(matcher.start());
+            textStarts.add(matcher.end());
+        }
+        for (int i = 0; i < letters.size(); i++) {
+            int from = textStarts.get(i);
+            int to = i + 1 < starts.size() ? starts.get(i + 1) : stemMd.length();
+            if (from >= to) {
+                continue;
+            }
+            String body = clean(stemMd.substring(from, to));
+            if (!body.isEmpty()) {
+                options.putIfAbsent(letters.get(i), body);
             }
         }
         return options;

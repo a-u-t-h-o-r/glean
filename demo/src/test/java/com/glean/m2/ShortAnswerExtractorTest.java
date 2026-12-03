@@ -124,4 +124,64 @@ class ShortAnswerExtractorTest {
         assertEquals("$3$", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n故极限为 $3$。"));
         assertNull(ShortAnswerExtractor.extract(stem, "## 分步解析\n\n只有过程。"));
     }
+
+    // ---------- todos-040 缺陷 A：(A) 版式选项行 ----------
+
+    /** AGIEval 的题面形态：每一行都是 `(A)$…$`。 */
+    private static final String PAREN_CHOICE_STEM = """
+            $A \\cap B=$（　　）
+            (A)$\\{x \\mid x>-1\\}$
+            (B)$\\{x \\mid x \\geq 1\\}$
+            (C)$\\{x \\mid-1<x<1\\}$
+            (D)$\\{x \\mid 1 \\leq x<2\\}$
+            """;
+
+    @Test
+    void parenthesizedOptionLinesAreRecognized() {
+        assertEquals(ShortAnswerExtractor.Kind.CHOICE, ShortAnswerExtractor.kindOf(PAREN_CHOICE_STEM));
+    }
+
+    @Test
+    void parenthesizedOptionsSupportAllFourStyles() {
+        // `(A)$x$` / `（A）x` / `A.x` / `A、x` 四种版式都要能判出选择题。
+        String[] styles = {
+                "下列正确的是（　　）\n(A)$1$\n(B)$2$",
+                "下列正确的是（　　）\n（A）甲\n（B）乙",
+                "下列正确的是\nA.甲\nB.乙",
+                "下列正确的是\nA、甲\nB、乙"
+        };
+        for (String stem : styles) {
+            assertEquals(ShortAnswerExtractor.Kind.CHOICE, ShortAnswerExtractor.kindOf(stem), stem);
+        }
+    }
+
+    @Test
+    void parenthesizedOptionsReverseMatchToLetter() {
+        // 只写选项原文、没写「选 X」：靠选项表反查字母（这是 30 题里最主要的一类失败）。
+        assertEquals("D", ShortAnswerExtractor.extract(PAREN_CHOICE_STEM,
+                "## 最终答案\n\n$\\{x \\mid 1 \\leq x<2\\}$"));
+        assertEquals("B", ShortAnswerExtractor.extract(PAREN_CHOICE_STEM,
+                "## 最终答案\n\n$\\{x \\mid x \\geq 1\\}$"));
+    }
+
+    @Test
+    void optionsOnOneLineAreParsedByMarker() {
+        String stem = "设 $x>0$，则 $x+\\frac{1}{x}$ 的最小值是（　　）(A)$1$(B)$2$(C)$3$(D)$4$";
+        assertEquals(ShortAnswerExtractor.Kind.CHOICE, ShortAnswerExtractor.kindOf(stem));
+        assertEquals("B", ShortAnswerExtractor.extract(stem, "## 最终答案\n\n$2$"));
+    }
+
+    @Test
+    void answerMatchingOptionViaCandidate() {
+        // 答案段写推导片段（`S_7=7a_4=28`）：取末尾 `=` 右侧 / 标点片段与选项比对，落在 $28$ 上。
+        String stem = "求 $S_7$（　　）\nA. $14$\nB. $21$\nC. $28$\nD. $35$";
+        assertEquals("C", ShortAnswerExtractor.extract(stem, "## 最终答案\n\na_4=4，S_7=7a_4=28"));
+    }
+
+    @Test
+    void ambiguousCandidateYieldsNull() {
+        // 两个选项数值相同 → 同时命中两项，不猜。
+        String stem = "下列正确的是（　　）\n(A)$2$\n(B)$2$\n(C)$3$";
+        assertNull(ShortAnswerExtractor.extract(stem, "## 最终答案\n\n$2$"));
+    }
 }

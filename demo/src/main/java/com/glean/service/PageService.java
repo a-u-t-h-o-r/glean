@@ -27,6 +27,7 @@ import com.glean.common.error.GleanException;
 import com.glean.common.ratelimit.RateLimiter;
 import com.glean.common.util.ImageUtil;
 import com.glean.common.util.SplitQuality;
+import com.glean.common.util.TextQuestionSplitter;
 import com.glean.common.util.UploadStorage;
 import com.glean.config.GleanProperties;
 import com.glean.domain.dto.BoxDto;
@@ -89,10 +90,6 @@ public class PageService {
 
     /** A118：纯文本建页的正文上限（api-spec v1.29 §5.2 写死 4000 字）。 */
     private static final int MAX_TEXT_CHARS = 4000;
-    /** A118：行首编号（阿拉伯数字或中文数字）。 */
-    private static final Pattern TEXT_NUMBERING =
-            Pattern.compile("^\\s*(?:(\\d{1,2})[.、)）]|([一二三四五六七八九十]+)[、.])");
-    private static final String CHINESE_ORDINALS = "一二三四五六七八九十";
 
 
     private static final String ENDPOINT_CREATE_PAGE = "POST /api/pages";
@@ -263,84 +260,12 @@ public class PageService {
      * 且编号从 1 起连续，则按编号再切一层。切不动就整段作为一道题 —— 有内容就必须能解题，不因格式判失败。
      */
     private List<QueryPlan> splitTextToPlans(String text, String subject) {
-        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        // todos-040 缺陷 B：切题逻辑抽到 TextQuestionSplitter（选项块会并入上一题，不再被空行切成残题）。
         List<QueryPlan> plans = new ArrayList<>();
-        for (String block : normalized.split("\n\\s*\n+")) {
-            String trimmed = block.trim();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            List<String> pieces = splitByNumbering(trimmed);
-            for (String piece : pieces) {
-                String stem = piece.trim();
-                if (!stem.isEmpty()) {
-                    plans.add(new QueryPlan(resolveTextSubject(subject, stem), stem));
-                }
-            }
+        for (String stem : TextQuestionSplitter.split(text)) {
+            plans.add(new QueryPlan(resolveTextSubject(subject, stem), stem));
         }
         return plans;
-    }
-
-    /** 行首编号切分：编号必须在 1..n 连续出现（否则整块不切，避免把「1. 已知…」当成独立一题）。 */
-    private List<String> splitByNumbering(String block) {
-        String[] lines = block.split("\n");
-        List<Integer> starts = new ArrayList<>();
-        List<Integer> numbers = new ArrayList<>();
-        for (int i = 0; i < lines.length; i++) {
-            Matcher matcher = TEXT_NUMBERING.matcher(lines[i]);
-            if (!matcher.find()) {
-                continue;
-            }
-            int number = textNumber(matcher.group(1), matcher.group(2));
-            if (number < 0) {
-                continue;
-            }
-            if (numbers.isEmpty()) {
-                if (number == 1) {
-                    numbers.add(number);
-                    starts.add(i);
-                }
-                continue;
-            }
-            if (number == numbers.get(numbers.size() - 1) + 1) {
-                numbers.add(number);
-                starts.add(i);
-            } else {
-                return List.of(block);
-            }
-        }
-        if (numbers.size() < 2) {
-            return List.of(block);
-        }
-        List<String> pieces = new ArrayList<>();
-        for (int i = 0; i < starts.size(); i++) {
-            int from = starts.get(i);
-            int to = i + 1 < starts.size() ? starts.get(i + 1) : lines.length;
-            pieces.add(String.join("\n", List.of(lines).subList(from, to)));
-        }
-        // 编号块之前的前言（如试卷标题）并进第一题，避免丢内容。
-        if (starts.get(0) > 0) {
-            String preface = String.join("\n", List.of(lines).subList(0, starts.get(0))).trim();
-            if (!preface.isEmpty()) {
-                pieces.set(0, preface + "\n" + pieces.get(0));
-            }
-        }
-        return pieces;
-    }
-
-    private int textNumber(String arabic, String chinese) {
-        if (arabic != null) {
-            try {
-                return Integer.parseInt(arabic);
-            } catch (NumberFormatException e) {
-                return -1;
-            }
-        }
-        if (chinese != null) {
-            int index = CHINESE_ORDINALS.indexOf(chinese);
-            return index < 0 ? -1 : index + 1;
-        }
-        return -1;
     }
 
     /** 文本建页的学科：用户显式给了就用它，否则中文关键词粗判，判不出落 MATH（不调模型）。 */

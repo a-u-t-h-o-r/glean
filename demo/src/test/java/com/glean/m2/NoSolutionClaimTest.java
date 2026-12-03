@@ -73,4 +73,15 @@ class NoSolutionClaimTest {
         GateService.GateResult result = gateService().evaluate(draft(body), null, null, STEM);
         assertNull(rule(result, "noSolutionClaim"), "只看结论段");
     }
+
+    /** todos-040 缺陷 C：模型改用「选项/题目本身有问题」的说法时同样要拦（subset-30 [14] 实测漏判）。 */
+    @Test
+    void optionSetIsWrongClaimFails() {
+        String body = CLEAN_BODY + "\n\n逐项检验 (A)(B)(C)(D) 均不成立，本题四个选项与题面矛盾，无正确选项（题目选项设置有误）。";
+        GateService.GateResult result = gateService().evaluate(draft(body), null, null, STEM);
+        GateService.GateRule hit = rule(result, "noSolutionClaim");
+        assertNotNull(hit, "结论段声称选项设置有误时必须留一行");
+        assertEquals("fail", hit.result());
+        assertFalse(result.passed());
+    }
 }
