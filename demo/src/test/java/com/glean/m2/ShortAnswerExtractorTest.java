@@ -184,4 +184,13 @@ class ShortAnswerExtractorTest {
         String stem = "下列正确的是（　　）\n(A)$2$\n(B)$2$\n(C)$3$";
         assertNull(ShortAnswerExtractor.extract(stem, "## 最终答案\n\n$2$"));
     }
+
+    /** todos-042 缺陷 F：没有「选 X：」前缀时也要抽得出字母（真机 3243 / 3224）。 */
+    @Test
+    void choiceAnswerWithoutChoicePrefix() {
+        assertEquals("D", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\n(D)$\\frac{28\\sqrt{2}}{3}$"));
+        assertEquals("B", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\nB（3 盏）"));
+        assertEquals("B", ShortAnswerExtractor.extract(CHOICE_STEM, "## 最终答案\n\nB．3 盏"));
+        assertEquals("A", ShortAnswerExtractor.extract(PAREN_CHOICE_STEM, "## 最终答案\n\n（A）$\\{x \\mid x>-1\\}$"));
+    }
 }

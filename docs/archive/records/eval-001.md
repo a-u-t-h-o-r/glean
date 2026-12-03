@@ -157,4 +157,34 @@ node demo\.tmp\exp\round040-live2.mjs
 
 **作品集口径（当前可用）**：判出字母 30/30、答对 28/30、用户能看到答案 28/30、能进个人库 24/30。
 
+## 11. 042 复核（12-03 21:17 跑批）与 §10 的一处更正
 
+042 修完后同一份 `subset-30` 再跑一次（`data/eval/runs/run-2026-12-03T13-17-11.jsonl`，30 条，3 分钟、6 s/题）：
+
+| 指标 | 041 后（12-03 05:03） | **042 后（12-03 21:17）** |
+| --- | --- | --- |
+| 判出字母 | 30 / 30 | **29 / 30** |
+| 答对 | 28 / 30（93.3%） | **29 / 30（96.7%）** |
+| 查库：被闸门判 `fail` 的题 | 4（全部是正确答案） | **2（1 条真错 + 1 条误伤）** |
+| 查库：`short_answer` 为空 | 0 | **1（真错那条）** |
+| 查库：`sediment.status` 分布 | — | `pending` 28 / `draft` 2 |
+| 总耗时 | 4 分钟 | 3 分钟 |
+
+**042 修掉的三类误伤已确认消失**：`3220`（叙述式答案）、`3224`（`B（3 盏）` 前缀）、`3230`/`3232`（`\dfrac` 与 `\frac` 等价）在 13:17 这批里都没再出现。
+
+**新的 2 条（性质不同，别混为一谈）**：
+
+- `3360` **真错**：结论写「(A)(B)(C)(D) 均不能得到 `$C_2$`，本题按题面选项**无正确选项**」，期望 D。三条规则同时 fail、落 `draft` —— **这是闸门该做的事**，不是缺陷。
+- `3349` **误伤**：答案是 C 且判对，但 `noSolutionClaim` 命中了正文分段讨论里的「若 `$-a>1$`：左段无解」→ 落 `draft`。契约 §3.7 写明该规则「只读结论段」，实测读的是全文 → 已开 `docs/archive/plans/agent-todos-043.md`。
+
+**§10 的测量说明更正（我上一版写错了）**：上一节说「评测脚本已改为等 `gateReport` 落库（≤90 s）再读」——**这个做法是错的**。`GET /api/questions/{id}` 的响应里**根本没有** `gateReport` 字段（实测字段只有 `id/pageId/orderIndex/subject/stemMd/stemBlocks/solveState/errorMessage/createSource/mergedFrom/latestSessionId/sedimentId/createdAt/shortAnswer`），闸门明细挂在 `sediment` 上。该补丁只会让每题空等 90 s（实测 96 s/题），已回滚。
+
+替代方案：新增 **`tools/eval/check-gate.ps1`** —— 按跑批文件里的 `questionId` 直接查库，输出「短答空数 / sediment 状态分布 / 规则 fail 汇总 / 逐题明细」。用法：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/eval/check-gate.ps1 -Run data/eval/runs/run-2026-12-03T13-17-11.jsonl
+```
+
+（脚本必须存成 **UTF-8 with BOM**，否则 PowerShell 5.1 按 ANSI 读中文，here-string 解析会碎。）
+
+**作品集口径（042 后，当前可用）**：判出字母 **29/30**、答对 **29/30（96.7%）**、用户能看到答案 29/30、能进个人库（`pending` 及以上）**28/30**。043 修完后 `3349` 应回到 `pending`，届时口径为 29/29 可用。

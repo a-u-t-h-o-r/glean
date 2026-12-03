@@ -197,18 +197,6 @@ for (let i = 0; i < slice.length; i++) {
       row.shortAnswer = d.shortAnswer ?? null
       row.finalAnswer = d.finalAnswer ?? null
       row.gateFails = (d.gateReport ?? []).filter((g) => g.result !== 'pass').map((g) => g.rule)
-      // 沉淀流水线是异步的：done 时 gateReport 通常为空，必须等它落库后再取一次，
-      // 否则会得到「闸门 0 误伤、短答非空」的假象（见 docs/archive/plans/agent-todos-042.md §0）。
-      const gateDeadline = Date.now() + 90_000
-      while (!(d.gateReport ?? []).length && Date.now() < gateDeadline) {
-        await new Promise((r) => setTimeout(r, 2000))
-        const again = await api(`/questions/${row.questionId}`, { headers: { Authorization: `Bearer ${token}` } })
-        Object.assign(d, await again.json())
-      }
-      row.gateWaitMs = 90_000 - Math.max(0, gateDeadline - Date.now())
-      row.shortAnswer = d.shortAnswer ?? null
-      row.finalAnswer = d.finalAnswer ?? null
-      row.gateFails = (d.gateReport ?? []).filter((g) => g.result !== 'pass').map((g) => g.rule)
       if (!row.shortAnswer) nullShort++
       const letterGot = lettersOf(row.shortAnswer) ?? lettersOf(row.finalAnswer)
       const optionGot = letterGot ? null : optionLetterOf(row.shortAnswer ?? row.finalAnswer, q.options)

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
@@ -209,12 +210,12 @@ public class GateService {
     private static final Pattern OPTION_ANY_MARKER = Pattern
             .compile("[(（]\\s*([A-D])\\s*[)）]|(?:^|[\\n\\s])([A-D])\\s*[.、．]");
 
-    /** 答案里的选择字母：`选 B` / `选 **C**` / `选 (D)`。 */
-    private static final Pattern CHOICE_LETTER = Pattern.compile("选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?");
+    /** 答案里的选择字母：`选 B` / `选 **C**` / `选 (D)`。大小写不敏感（todos-042 判据 3）。 */
+    private static final Pattern CHOICE_LETTER = Pattern.compile("(?i)选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?");
 
     /** 新格式：`选 B：<选项原文>`。 */
     private static final Pattern VERBATIM_ANSWER = Pattern
-            .compile("选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?\\**\\s*[：:]\\s*(.{1,300})");
+            .compile("(?i)选\\s*\\**\\s*[（(]?\\s*([A-D])\\s*[)）]?\\**\\s*[：:]\\s*(.{1,300})");
 
     /**
      * A76 第 7 值：`answerOptionConsistency`（确定性，不调用模型）。
@@ -238,7 +239,7 @@ public class GateService {
         }
         Matcher verbatim = VERBATIM_ANSWER.matcher(answer);
         if (verbatim.find()) {
-            String letter = verbatim.group(1);
+            String letter = verbatim.group(1).toUpperCase(Locale.ROOT);
             String original = options.get(letter);
             if (original == null) {
                 skipConsistency("答案选的字母 " + letter + " 不在选项表里");
@@ -259,7 +260,7 @@ public class GateService {
             skipConsistency("答案没有写「选 X」");
             return;
         }
-        String letter = choice.group(1);
+        String letter = choice.group(1).toUpperCase(Locale.ROOT);
         String content = normalizeOptionText(answer.substring(0, choice.start()));
         if (content.length() < 6) {
             skipConsistency("答案里没有可核对的选项内容（只有字母）");
@@ -328,31 +329,51 @@ public class GateService {
                 .replaceAll("[\\s|；;，,]+$", "");
     }
 
-    /** 比对用归一化：去 `$`、去空白、统一逗号、去 Trivial LaTeX 间距、去句末标点。 */
+    /**
+     * LaTeX 渲染等价写法归一（todos-042 缺陷 E）：`\dfrac`/`\tfrac`/`\cfrac` → `\frac`、删 `\left`/`\right`、
+     * 删 `\,` `\;` `\!` `\ ` `\quad` `\qquad`、`\cdot`/`\times` → `*`、全角括号与逗号转半角。
+     *
+     * <p>这些写法渲染后完全一样，字面不同只是模型排版习惯差异（真机 3230/3232 的 `\dfrac{1}{9}` vs `\frac{1}{9}`），
+     * 不归一就等于把正确答案判错。</p>
+     */
+    private static String normalizeTexAliases(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return raw
+                .replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac").replace("\\cfrac", "\\frac")
+                .replace("\\left", "").replace("\\right", "")
+                .replace("\\quad", "").replace("\\qquad", "")
+                .replace("\\ ", "").replace("\\;", "").replace("\\,", "").replace("\\!", "")
+                .replace("\\cdot", "*").replace("\\times", "*")
+                .replace("（", "(").replace("）", ")")
+                .replace("，", ",").replace("；", ";");
+    }
+
+    /** 比对用归一化：LaTeX 别名归一 → 去 `$` → 去空白 → 去句末标点。 */
     private static String normalizeOptionText(String raw) {
         if (raw == null) {
             return "";
         }
-        return raw.replace("$", "")
-                .replace("\\;", "").replace("\\,", "").replace("\\!", "")
-                .replace("，", ",").replace("；", ";")
+        return normalizeTexAliases(raw)
+                .replace("$", "")
                 .replaceAll("[\\s\\u00a0]+", "")
                 .replaceAll("[,;:，。；：.]+$", "");
     }
 
-    /** 逐字一致：归一化后相等，或一方是另一方的前缀且长度差 ≤2（容许漏抄句末标点）。 */
+    /** 逐字一致：归一化后相等（含忽略大小写），或一方是另一方的前缀且长度差 ≤2（容许漏抄句末标点）。 */
     private static boolean sameOptionText(String copied, String original) {
         String left = normalizeOptionText(copied);
         String right = normalizeOptionText(original);
         if (left.isEmpty() || right.isEmpty()) {
             return false;
         }
-        if (left.equals(right)) {
+        if (left.equals(right) || left.equalsIgnoreCase(right)) {
             return true;
         }
         String longer = left.length() >= right.length() ? left : right;
         String shorter = left.length() >= right.length() ? right : left;
-        return longer.length() - shorter.length() <= 2 && longer.startsWith(shorter);
+        return longer.length() - shorter.length() <= 2 && longer.toLowerCase().startsWith(shorter.toLowerCase());
     }
 
     private static String shorten(String text) {
@@ -456,6 +477,8 @@ public class GateService {
         String finalAnswer = normalizeAnswer(draft.finalAnswer());
         String finalCore = answerCore(finalAnswer);
         String finalLetter = answerLetter(draft.finalAnswer());
+        // todos-042 §4：题面含 A–D 选项表时，字母一致即可视为「答案段与最终答案不打架」。
+        boolean stemHasOptions = optionTable(draft.stemMd()).size() >= 2;
         if (finalCore.isEmpty()) {
             skipAnswerBody("答案段或 final_answer 归一化后为空");
             return;
@@ -487,6 +510,15 @@ public class GateService {
             if (containsDelimited(bodyCore, finalCore) || containsDelimited(finalCore, bodyCore)) {
                 report.add(new GateRule("answerBodyConsistency", "pass",
                         "正文答案段包含 final_answer 的核心答案：" + shorten(paragraph)));
+                return;
+            }
+            // todos-042 §4：题面含 A–D 选项表且两侧都解析出字母且相同 → pass。
+            // 3220 的正文答案是叙述句（「正确变换为：…」），与 final_answer 的「选 D（…）」核心文本天然不可比，
+            // 但两者指向同一个选项；该规则的本意是「答案段与最终答案不打架」，字母一致已足够承担这个职能。
+            if (stemHasOptions && bodyLetter != null && finalLetter != null && bodyLetter.equals(finalLetter)) {
+                report.add(new GateRule("answerBodyConsistency", "pass",
+                        "正文答案段与 final_answer 都指向选项 " + bodyLetter + "，题面含 A–D 选项表："
+                                + shorten(paragraph)));
                 return;
             }
             // 字母一致 + 数值一致：题面选项本身是 OCR 错字时（真机 3164「3 或」），
@@ -526,7 +558,7 @@ public class GateService {
         }
         for (int group = 1; group <= m.groupCount(); group++) {
             if (m.group(group) != null) {
-                return m.group(group);
+                return m.group(group).toUpperCase(Locale.ROOT);
             }
         }
         return null;
@@ -604,10 +636,17 @@ public class GateService {
      * 答案语境下的选项字母（三段任一，取第一个命中的非空分组）：
      * `选 B` / `(C)` 开头 / `A：` 开头。只认答案位置，不认正文变量名。
      */
+    /**
+     * todos-042 缺陷 F：`final_answer` 不一定带「选 X：」前缀（真机 3224 写 `B（3 盏）`、其它样本写 `故选 B`、
+     * `答案为 B`、`(B) 3 盏`、`B．3 盏`）。前缀不补齐就解析不出字母 → 「字母冲突」与「字母同 + 数值同」两个分支
+     * 都进不去 → 正文用叙述句写的正确答案全被判 fail。五段依次覆盖这五种写法，各组取值由 `answerLetter` 取首个非 null。
+     */
     private static final Pattern ANSWER_LETTER = Pattern.compile(
-            "选\\s*[（(]?\\s*([A-D])[）)]?"
+            "(?i)(?:选|故选|应选|答案为|答案)\\s*[:：]?\\s*[（(]?\\s*([A-D])[）)]?"
                     + "|^[（(]\\s*([A-D])\\s*[）)]"
-                    + "|^([A-D])\\s*[:：，,]");
+                    + "|^([A-D])\\s*[:：，,]"
+                    + "|^([A-D])\\s*[．.、]"
+                    + "|^([A-D])\\s*[（(]");
 
     /** 答案里的数值标记（`numberSignature` 用）：`-1`、`3`、`2.5`。 */
     private static final Pattern NUMBER_TOKEN = Pattern.compile("-?\\d+(?:\\.\\d+)?");
@@ -661,15 +700,15 @@ public class GateService {
 
     /**
      * 归一化（两条规则共用，口径见 api-spec v1.38 §3.7）：
-     * 去首部「答：/答案：/最终答案：/最终答案：」、去 Markdown 行首标记、去 `$` 与反斜杠、
-     * 全角数字转半角、压掉所有空白、去掉句末标点。
-     * 说明：`1/2` 与 `\frac{1}{2}` **不要求**等价（只比纯数字/纯文本形态）。
+     * LaTeX 别名归一（todos-042 缺陷 E）→ 去首部「答：/答案：/最终答案：」、去 Markdown 行首标记、
+     * 去 `$` 与反斜杠、全角数字转半角、压掉所有空白、去掉句末标点。
+     * 说明：`1/2` 与 `\frac{1}{2}` **不要求**等价（只比纯数字/纯文本形态）；`\dfrac`/`\frac` 视为同一写法。
      */
     private static String normalizeAnswer(String raw) {
         if (raw == null) {
             return "";
         }
-        String text = raw;
+        String text = normalizeTexAliases(raw);
         text = text.replaceFirst("^\\s*(?:最终答案|答案|答)\\s*[:：]", "");
         text = text.replaceAll("(?m)^\\s*[#>*\\-]+\\s*", " ");
         text = text.replace("$", "").replace("\\", "");

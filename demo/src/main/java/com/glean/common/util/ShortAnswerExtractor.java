@@ -65,6 +65,14 @@ public final class ShortAnswerExtractor {
     private static final Pattern ANSWER_LETTERS =
             Pattern.compile("(?:选|答案\\s*[:：]?)\\s*([A-D](?:\\s*[、,，]\\s*[A-D])*)");
 
+    /**
+     * todos-042 缺陷 F（与 `GateService.ANSWER_LETTER` 同一口径）：`final_answer` 不一定带「选 X」前缀。
+     * 真机 3243 写的是 `(D)$\frac{28\sqrt{2}}{3}$`、其它样本写 `B（3 盏）` / `B．3 盏`——
+     * 不认这些前缀就抽不出字母，短答只能留空。
+     */
+    private static final Pattern ANSWER_LETTER_PREFIX =
+            Pattern.compile("^\\s*[(（]\\s*([A-D])\\s*[)）]|^\\s*([A-D])\\s*[：:．.、]|^\\s*([A-D])\\s*[（(]");
+
     /** 答案段引导词（长的在前，避免「答案」吃掉「答案为」）。 */
     private static final String[] LEADING_WORDS = {
         "最终答案为", "最终得", "所以有", "所以", "答案为", "答案", "结果应为", "结果为", "结果",
@@ -149,6 +157,15 @@ public final class ShortAnswerExtractor {
             }
             if (!letters.isEmpty()) {
                 return joinLetters(letters);
+            }
+        }
+        // todos-042 缺陷 F：没有「选 X」前缀的写法（真机 3243 的 `(D)$…$`、3224 的 `B（3 盏）`）。
+        Matcher prefix = ANSWER_LETTER_PREFIX.matcher(text);
+        if (prefix.find()) {
+            for (int group = 1; group <= prefix.groupCount(); group++) {
+                if (prefix.group(group) != null) {
+                    return prefix.group(group);
+                }
             }
         }
         // todos-040：模型也常用「…，与选项 (B) 一致」这种说法点名选项。
