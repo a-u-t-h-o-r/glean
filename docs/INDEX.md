@@ -1,7 +1,7 @@
 # 文档索引（INDEX）
 
-> 版本：**v2.0**（2026-12-01）
-> 结构：`docs/` 顶层只有 **4 份生效文档**，其余 **146 份**全部在 `docs/archive/`（判据见 `archive/README.md`）。
+> 版本：**v2.1**（2026-12-04）
+> 结构：`docs/` 顶层只有 **4 份生效文档**，其余 **155 份**全部在 `docs/archive/`（判据见 `archive/README.md`）。
 > 用途：**这是唯一入口**。接手本仓库的人或 AI，先看这里。
 > 维护规则：**只有本文 §1 列出的文档是生效文档**；`docs/archive/` 下的一律为历史记录，不得作为实现依据。
 
@@ -13,9 +13,9 @@
 | --- | --- |
 | 这个项目是什么、能不能跑 | `../README.md`（GitHub 首页，含界面截图与快速开始） |
 | 产品要做什么、不做什么 | `../PRD-产品功能蓝图.md`（业务权威，当前 v1.1） |
-| 写接口 / 调接口 / 对字段名 | `api-spec.md`（**唯一契约源**，当前 v1.40 收尾冻结） |
-| 知道后端怎么实现 | `backend-guide.md`（依赖 api-spec v1.40） |
-| 知道前端怎么实现 | `frontend-guide.md`（依赖 api-spec v1.40） |
+| 写接口 / 调接口 / 对字段名 | `api-spec.md`（**唯一契约源**，当前 v1.41 收尾冻结） |
+| 知道后端怎么实现 | `backend-guide.md`（依赖 api-spec v1.41） |
+| 知道前端怎么实现 | `frontend-guide.md`（依赖 api-spec v1.41） |
 | 公共库数据从哪来、怎么改 | `public-library/README.md`（CSV 权威源 + 生成工具） |
 | 看界面长什么样 | `assets/screenshots/`（4 张真机截图） |
 | 找历史决策、取证过程、某轮派了什么单 | `archive/`（先看 `archive/README.md` 的分类） |
@@ -48,16 +48,16 @@
 
 ---
 
-## 3. 归档（`docs/archive/`，146 份）
+## 3. 归档（`docs/archive/`，155 份）
 
 归档的判据只有一条：**它的结论是否已被生效文档或代码取代**。被取代即归档，归档不再更新。分类与检索方式见 `archive/README.md`，速览：
 
 | 目录 | 份数 | 里面是什么 |
 | --- | --- | --- |
-| `archive/plans/` | 44 | 派单与交接：`agent-todos-NNN`、`backend-todos-*` / `frontend-todos-*`、`next-round-backlog-*`、`kickoff-prompts`、`m2-kickoff-*`、`m2-real-upstream-*` |
-| `archive/receipts/` | 69 | 回执与报告：`*-impl-NNN`、`closeout-*`、`m1-integration-report-*`、`refactor-consolidated-delivery-*`、`backend-a126-*`、`backend-admin-import-*` |
+| `archive/plans/` | 48 | 派单与交接：`agent-todos-NNN`、`backend-todos-*` / `frontend-todos-*`、`next-round-backlog-*`、`kickoff-prompts`、`m2-kickoff-*`、`m2-real-upstream-*` |
+| `archive/receipts/` | 73 | 回执与报告：`*-impl-NNN`、`closeout-*`、`m1-integration-report-*`、`refactor-consolidated-delivery-*`、`backend-a126-*`、`backend-admin-import-*` |
 | `archive/design/` | 13 | 一次性的方案与规格：`chat-first-00x`、`library-rework-001`、`cards-auto-001`、`subject-open-vocab-001`、`vision-quality-001`、`public-library-*`、`refactor-consolidated-001`、`public-questions-001`、`method-layer-injection-001` |
-| `archive/records/` | 20 | 清单与记录：`acceptance-checklist-001`、`walkthrough-fixes-001`、`progress-001`、`frontend-open-issues*`、`public-library-update-00x`、`m1-integration-checklist` |
+| `archive/records/` | 21 | 清单与记录：`acceptance-checklist-001`、`walkthrough-fixes-001`、`progress-001`、`frontend-open-issues*`、`public-library-update-00x`、`m1-integration-checklist` |
 
 ---
 
@@ -77,8 +77,8 @@
 
 ---
 
-## 5. 当前冻结状态（2026-12-01）
+## 5. 当前冻结状态（2026-12-04）
 
-- 契约 **v1.40 收尾冻结**：68 端点 / 22 表 / 42 错误码；冻结声明在 `api-spec.md` §8 末尾。
-- 后端测试 **94 例通过 / 12 跳过**（跳过的是需要真实模型 key 的用例）；前端 `typecheck` / `check:copy` / `build` 三闸门全绿；CI 在 GitHub Actions 跑同一套（模型用例无 key 自动 skip）。
-- 仍需解冻才能做的事：任何字段增删、`/enums` 词表变化、SSE 语义变化——先开 v1.41，再改实现。
+- 契约 **v1.41 收尾冻结**：68 端点 / 22 表 / 42 错误码；冻结声明在 `api-spec.md` §8 末尾。
+- 后端测试 **139 例通过 / 12 跳过**（跳过的是需要真实数据库或模型 key 的用例，口径见 `archive/records/eval-001.md` §12）；前端 `typecheck` / `check:copy` / `build` 三闸门全绿；CI 在 GitHub Actions 跑同一套（模型用例无 key 自动 skip）。
+- 仍需解冻才能做的事：任何字段增删、`/enums` 词表变化、SSE 语义变化——先开 v1.42，再改实现。
